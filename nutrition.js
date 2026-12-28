@@ -14,8 +14,8 @@ const T = {
   'green bean': [1.8, 7, 0.2], 'frozen pea': [5, 14, 0.4], 'large mushroom': [3, 4, 0.3, { '': 80 }], 'mushroom': [3, 3, 0.3], 'lemon': [1, 9, 0.3, { '': 60 }], 'lime': [0.7, 10, 0.2, { '': 60 }], 'pickle': [0.5, 2, 0.2, { '': 60 }],
   'banana': [1.1, 23, 0.3, { '': 118 }], 'apple': [0.3, 14, 0.2, { '': 180 }], 'frozen berry': [0.8, 12, 0.4],
 };
-// Counted per plate even though recipes give no amount: about half a tablespoon.
-const PER_PLATE = { 'olive oil': [0, 0, 7] };
+// Counted per plate even though recipes give no amount: about half a tablespoon of oil, or one good squeeze of sauce.
+const PER_PLATE = { 'olive oil': [0, 0, 7], 'bbq sauce': [0, 6, 0], 'ketchup': [0, 4, 0], 'spicy mayo': [0, 1, 8] };
 const FREE = new Set(['salt', 'black pepper', 'chili flake', 'chili powder', 'oregano', 'paprika', 'cumin', 'basil', 'curry powder', 'mustard', 'flour', 'vinegar', 'hot sauce', 'cinnamon']);
 
 /** "frozen chicken" and "chicken breast" count as chicken. */

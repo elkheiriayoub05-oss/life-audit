@@ -84,6 +84,42 @@ export function prepOf(state, date) {
   for (let n = first; n + long <= 1440; n += 15) if (free(n)) return { at: n, mins: long, cooks };
   return { at: first, mins: long, cooks };
 }
+const CHOP = /^(onion|red onion|pepper|carrot|garlic|potato|sweet potato|broccoli|cucumber|tomato|zucchini|cabbage|mushroom|celery)(e?s)?$/i;
+/** One cooking session as steps in the best order: shared pots first, all the chopping at once, slow things before quick ones.
+ *  from is the start in minutes; without it, the planned time. Gives { from, to, steps: [{ at, text }] } or null. */
+export function prepSteps(state, date, from) {
+  const p = prepOf(state, date); if (!p) return null;
+  const start = from ?? p.at, end = start + p.mins, jobs = new Map(), all = new Map(), low = t => t[0].toLowerCase() + t.slice(1), join = a => a.length > 1 ? `${a.slice(0, -1).join(', ')} and ${a.at(-1)}` : a[0] || '';
+  const amount = ({ name, qty, unit: u }) => { const unit = u === 'clove' && qty > 1 ? 'cloves' : u; return qty == null ? low(name) : `${Math.round(qty * 10) / 10}${unit ? ` ${unit}` : ''} ${low(name)}`; };
+  for (const m of p.cooks.filter(m => !m.cooked && m.status !== 'done')) {
+    const raw = m.steps || '', j = jobs.get(m.name) || { name: m.name, mins: Number(/^About (\d+) minute/.exec(raw)?.[1]) || 20, boxes: 0, items: [], text: raw.replace(/^About \d+ minutes?\. /, '').split(/ (?:Make it on \w+day\.|Makes \d+ (?:dinners|meals)\.)/)[0] };
+    j.boxes += (m.nights || 1) - (m.date === date ? 1 : 0); j.bag = /banana packs|\bwraps$/i.test(m.name); j.items.push(...m.ingredients); jobs.set(m.name, j);
+  }
+  if (!jobs.size) return null;
+  const list = [...jobs.values()], sum = (js, test) => { const by = new Map(); for (const i of js.flatMap(j => j.items)) if (test.test(i.name)) { const k = `${i.name.toLowerCase().replace(/(o)es$|s$/, '$1')}|${String(i.unit || '').replace(/s$/, '')}`, x = by.get(k); if (x && i.qty != null && x.qty != null) x.qty += i.qty; else if (!x) by.set(k, { ...i }); } return [...by.values()]; };
+  const names = js => js.map(j => `"${j.name}"`).join(' and '), shared = [];
+  // Things several meals need get done once, for all of them, and leave the meal's own steps.
+  const take = (says, food, make) => { const js = list.filter(j => says.test(j.text) && j.items.some(i => food.test(i.name))); if (js.length) shared.push(make(sum(js, food), js)); return js; };
+  const hot = list.map(j => /(?:at|to) (\d{3}) C/.exec(j.text)?.[1]).find(Boolean) || (list.some(j => /\boven\b/i.test(j.text)) ? '200' : null), boxes = list.reduce((n, j) => n + (j.bag ? 0 : j.boxes), 0), foil = list.some(j => /\bwraps$/i.test(j.name)), portions = list.some(j => j.boxes);
+  shared.push([0, `Get all your food out${boxes ? `, plus ${boxes} ${boxes === 1 ? 'box' : 'boxes'}` : ''}${foil ? ' and some foil for the wraps' : ''}.${hot ? ` Turn the oven on to ${hot} C.` : ''}`]);
+  take(/(^|\. )Cook the rice/i, /^rice$/i, (x, js) => [0, `Put all the rice on in one pot: ${amount(x[0])}, with double the water. It's for ${names(js)}, and it cooks by itself.`]);
+  take(/(^|\. )Cook the pasta/i, /pasta/i, (x, js) => [0, `Boil the pasta: ${join(x.map(amount))}, for ${names(js)}.`]);
+  take(/Boil the eggs/i, /^eggs?$/i, x => [0, `Boil ${amount(x[0])} for 10 minutes, then put them in cold water.`]);
+  const veg = sum(list, CHOP); if (veg.length) shared.push([5, `While that's going, wash and chop everything at once: ${join(veg.map(amount))}.`]);
+  take(/steam[^.]*broccoli/i, /^broccoli$/i, x => [10, `Steam the ${amount(x[0])} for 4 minutes, all together. You can do it over the rice pot.`]);
+  const drop = /^(Cook the (rice|pasta)( and [^.]*broccoli[^.]*)?|Boil the eggs[^.]*|Keep them in their shells[^.]*|The nuggets are already cooked|Steam the broccoli[^.]*|Put (it|them) in the fridge[^.]*|Heat (it )?until[^.]*)\.?$/i;
+  for (const j of list) j.own = j.text.split(/(?<=\.) /).filter(t => t && !drop.test(t.trim())).join(' ');
+  const slow = j => /\b(roast|bake|simmer|oven)\b/i.test(j.own) ? 1 : 0, own = list.filter(j => j.own).sort((a, b) => slow(b) - slow(a) || b.mins - a.mins), room = Math.max(0, p.mins - 25), total = own.reduce((n, j) => n + j.mins, 0);
+  let at = 15; const steps = shared.sort((a, b) => a[0] - b[0]).map(([n, text]) => ({ at: start + n, text }));
+  for (const j of own) { steps.push({ at: start + Math.round(at / 5) * 5, text: `${j.name}: ${low(j.own)}` }); at += room * j.mins / total; }
+  if (portions) steps.push({ at: end - 10, text: `Pack it: ${join(list.filter(j => j.boxes).map(j => `${j.boxes} × ${j.name}`))}. Leave ${boxes ? 'the lids off' : 'it open'} for 15 to 20 minutes, and wash up while it cools.` }, { at: end + 10, text: `${boxes ? 'Lids on and into' : 'Into'} the fridge, by ${plain(clock(end + 110))} at the latest. Then tick it off in Calendar.` });
+  return { from: start, to: end, steps };
+}
+/** The same as text for the chat. */
+export function prepText(state, date, from) {
+  const p = prepSteps(state, date, from); if (!p) return '';
+  return `Here's your meal prep, about ${p.to - p.from} minutes. This order saves you the most time:\n\n${p.steps.map((s, i) => `${i + 1}. ${plain(clock(s.at))}: ${s.text}`).join('\n\n')}\n\nMeat should have no pink left before you pack it.`;
+}
 /** Everything on a day in order: { type: 'wake' | 'block' | 'meal', at, ... } */
 export function dayItems(state, date) {
   const log = logOf(state, date), out = [], woke = wokeUp(state, date);

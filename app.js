@@ -177,13 +177,18 @@ const DRAW = {
     for (const m of S.chat) out.push(h('div', { className: `msg ${m.role === 'user' ? 'user' : ''}` }, m.text));
     if (!S.chat.length && !sending && sample) out.push(h('div', { className: 'chips' },
       ['I just bought ', 'I ran out of ', 'I\'m eating out tonight at ', 'What can I make tonight?'].map(t => h('button', { onclick: () => { if (t.endsWith('?')) return send(t); $('chattext').value = t; $('chattext').focus(); } }, t.trim() + (t.endsWith(' ') ? '…' : '')))));
+    const day = X.dayNow(state), prep = X.prepSteps(state, day), shown = S.chat.slice(-6).some(m => m.text?.startsWith('Here\'s your meal prep'));
+    if (prep && !sending) out.push(h('div', { className: 'start' }, h('h3', {}, shown ? 'Still cooking?' : `Meal prep today at ${clockText(prep.from)}`), !shown && h('p', {}, 'I\'ll give you every step in the fastest order.'), h('button', { className: shown ? '' : 'main', onclick: () => prepGuide(day) }, shown ? 'Give me the steps again from now' : 'Walk me through it')));
     if (sending) out.push(h('div', { className: 'msg user' }, sending), h('div', { className: `msg ${writing ? '' : 'quiet busy'}` }, writing || doing || 'Thinking'), h('button', { className: 'stop', onclick: () => ctl?.abort() }, 'Stop'));
     if (chatError) out.push(h('div', { className: 'msg err' }, chatError));
     if (!sample && local) out.push(h('div', { className: 'start' }, h('h3', {}, 'Add the AI, if you want it'), h('p', {}, 'Everything else in the app works without it and is free. The chat needs your own AI key, which you pay for as you use it.'), h('button', { className: 'main', onclick: keySheet }, 'Add my AI key')));
     else if (!sample) out.push(h('div', { className: 'msg err' }, 'The chat can\'t run here. Open this page in the Claude app or at claude.ai while signed in. Everything else works.'));
-    const log = $('log');
+    const log = $('log'), was = log.scrollTop, key = [S.chat.length, S.chat.at(-1)?.text, sending, writing, doing, chatError].join('|');
     log.replaceChildren(...out);
-    log.scrollTop = log.scrollHeight;
+    // Stay put when nothing new came in, and start long steps at the top.
+    const steps = !sending && S.chat.at(-1)?.text?.startsWith('Here\'s your meal prep') && [...log.querySelectorAll('.msg:not(.user):not(.err)')].at(-1);
+    log.scrollTop = key === log.dataset.key && log.dataset.seen ? was : steps ? steps.offsetTop - log.offsetTop - 8 : log.scrollHeight;
+    log.dataset.key = key; log.dataset.seen = log.clientHeight ? '1' : '';
     document.querySelector('.go').disabled = !!sending || !sample;
   },
 
@@ -307,7 +312,7 @@ function welcome() {
   box.scrollTop = top;
 }
 
-const life = lifeScreens({ h, act, wizard: () => wizard(), draw: () => draw(), show: t => show(t), sheet: (...k) => sheet(...k), shut: () => shut(), state: () => state, today: () => S.today, openMeal: (m, it) => openMeal(m, it), pickMeal: d => meals.open(d) });
+const life = lifeScreens({ h, act, wizard: () => wizard(), draw: () => draw(), show: t => show(t), sheet: (...k) => sheet(...k), shut: () => shut(), state: () => state, today: () => S.today, openMeal: (m, it) => openMeal(m, it), prepGuide: d => prepGuide(d), pickMeal: d => meals.open(d) });
 
 const meals = mealScreen({ h, act, show: t => show(t), sheet: (...k) => sheet(...k), shut: () => shut(), state: () => state, today: () => S.today, openMeal: m => openMeal(m) });
 
@@ -390,6 +395,14 @@ function copyList() {
 const quick = (f, input, op) => { $(f).onsubmit = e => { e.preventDefault(); const text = $(input).value.trim(); if (text && act(op, { text }, true)) { $(input).value = ''; $(input).focus(); } }; };
 quick('listform', 'listtext', 'addList');
 quick('pantryform', 'pantrytext', 'addPantry');
+const clockText = n => new Date(2026, 0, 5, 0, n % 1440).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+/** Put the meal prep steps in the chat. Works without the AI. */
+function prepGuide(date) {
+  const now = new Date(), n = Math.ceil((now.getHours() * 60 + now.getMinutes()) / 5) * 5, p = X.prepOf(state, date), today = date === X.dayNow(state);
+  const again = state.chat.slice(-6).some(m => m.text?.startsWith('Here\'s your meal prep')), text = X.prepText(state, date, today && (again || (p && n > p.at - 60)) ? n + (date < L.todayStr() ? 1440 : 0) : undefined);
+  if (!text) return toast('Everything for that day is already cooked.');
+  state.chat.push({ role: 'user', text: 'Walk me through my meal prep' }, { role: 'assistant', text }); state.chat = state.chat.slice(-60); save(); show('chat');
+}
 async function send(text) {
   if (!text || sending || !sample || !ready) return;
   sending = text; chatError = doing = writing = ''; ctl = new AbortController();

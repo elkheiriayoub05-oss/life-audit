@@ -18,6 +18,8 @@ const RULES = SYSTEM + `
 
 The app is also a calendar of their life: sleep, work, training, stretching and eating times. Save those with add_to_calendar and set_eating_times. Never guess times they did not give; ask.
 
+When they say they are starting or doing their meal prep, walk them through it: use the steps under "Next meal prep, best order", shift the times to now, keep the order (shared pots first, all chopping at once, slow dishes before quick ones), short numbered lines. If something is missing or they are running late, rework it. When they say "next" or "done", give only the next step, and mark a meal "cooked" with mark_meal once they say it is made.
+
 Write nothing before or between tool calls; answer once, at the end. Do as much as you can in one round: call several tools together, and plan a whole week with a single plan_meals call.`;
 
 /** getState() gives the live data; changed() saves it after each tool. */
@@ -25,7 +27,7 @@ export async function ask({ sample, getState, text, today, changed, doing, writi
   const say = [{ role: 'user', content: RULES }];
   let past = getState().chat.slice(-16).map(m => ({ role: m.role, content: m.text }));
   while (past.length && past[0].role !== 'user') past = past.slice(1);
-  say.push(...past, { role: 'user', content: `<app_state>\n${snapshot(getState(), today)}\n\nCalendar items:\n${getState().blocks.map(b => JSON.stringify(b)).join('\n') || '(none)'}\nIt is ${new Date().toTimeString().slice(0, 5)} now. The day they are still in: ${X.dayNow(getState())}. "Tonight" and "today" mean that day.\nTicked off lately: ${JSON.stringify(getState().logs.filter(l => l.id >= L.addDays(today, -1)))}\nMeal prep sessions: ${[0, 1, 2, 3, 4, 5, 6].map(n => L.addDays(today, n)).map(d => [d, X.prepOf(getState(), d)]).filter(x => x[1]).map(([d, p]) => `${d} (${L.weekday(d)}) at ${X.clock(p.at)}, about ${p.mins} minutes: ${p.cooks.map(m => m.name).join(', ')}`).join('; ') || '(none)'}\nEating times and goals: ${JSON.stringify(getState().routine)}\n</app_state>\n\n${text}` });
+  say.push(...past, { role: 'user', content: `<app_state>\n${snapshot(getState(), today)}\n\nCalendar items:\n${getState().blocks.map(b => JSON.stringify(b)).join('\n') || '(none)'}\nIt is ${new Date().toTimeString().slice(0, 5)} now. The day they are still in: ${X.dayNow(getState())}. "Tonight" and "today" mean that day.\nTicked off lately: ${JSON.stringify(getState().logs.filter(l => l.id >= L.addDays(today, -1)))}\nMeal prep sessions: ${[0, 1, 2, 3, 4, 5, 6].map(n => L.addDays(today, n)).map(d => [d, X.prepOf(getState(), d)]).filter(x => x[1]).map(([d, p]) => `${d} (${L.weekday(d)}) at ${X.clock(p.at)}, about ${p.mins} minutes: ${p.cooks.map(m => m.name).join(', ')}`).join('; ') || '(none)'}\nNext meal prep, best order: ${[0, 1, 2, 3, 4, 5, 6].map(n => L.addDays(X.dayNow(getState()), n)).map(d => [d, X.prepText(getState(), d)]).filter(x => x[1]).slice(0, 1).map(([d, t]) => `${d}\n${t}`)[0] || '(none)'}\nEating times and goals: ${JSON.stringify(getState().routine)}\n</app_state>\n\n${text}` });
   const tools = TOOLS.map(t => ({
     name: t.name, description: t.description, inputSchema: t.input_schema,
     execute(input) {

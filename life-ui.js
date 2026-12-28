@@ -72,7 +72,7 @@ export function lifeScreens(c) {
   /** What gets cooked in one go, and when. */
   function prepSheet(it, date) {
     const day = L.weekday(date), input = h('input', { type: 'time', value: X.clock(it.at), required: true });
-    sheet(h('h2', {}, `Meal prep on ${day}`), h('p', { className: 'quiet' }, `About ${long(it.mins)}, with things cooking side by side.`), h('ul', {}, [...new Map(it.cooks.map(m => [m.name, m])).values()].map(m => h('li', { className: 'row pan' }, h('span', {}, m.name)))),
+    sheet(h('h2', {}, `Meal prep on ${day}`), h('p', { className: 'quiet' }, `About ${long(it.mins)}, with things cooking side by side.`), it.cooks.some(m => !m.cooked && m.status !== 'done') && h('button', { className: 'wide main', onclick: () => { shut(); c.prepGuide(date); } }, 'Show me the steps'), h('ul', {}, [...new Map(it.cooks.map(m => [m.name, m])).values()].map(m => h('li', { className: 'row pan' }, h('span', {}, m.name)))),
       h('form', { onsubmit: e => { e.preventDefault(); if (act('prepTime', { day, time: input.value })) shut(); } }, h('label', {}, `Start at, every ${day}`, input), foot('Save', c.state().routine.prepAt?.[day] && h('button', { type: 'button', onclick: () => { shut(); act('prepTime', { day, time: null }); } }, 'Pick it for me'))));
   }
   function sleepSheet(date, now) {
@@ -126,7 +126,7 @@ export function lifeScreens(c) {
     }
     if (!at.length) return null;
     const n = at.filter(x => x[0]).length;
-    return h('section', { className: 'check' }, h('div', { className: 'bar' }, h('h2', {}, 'Did you do it?'), h('span', { className: 'quiet', role: 'status' }, n === at.length ? 'All done' : `${n} of ${at.length}`)), session && session.cooks.some(m => !m.cooked && m.status !== 'done') && h('p', { className: 'quiet' }, `Meal prep at ${time(session.at)}, about ${long(session.mins)}.`), now !== today && h('p', { className: 'quiet' }, `Still on ${say(now, { weekday: 'long' })}, since your day isn't over yet.`),
+    return h('section', { className: 'check' }, h('div', { className: 'bar' }, h('h2', {}, 'Did you do it?'), h('span', { className: 'quiet', role: 'status' }, n === at.length ? 'All done' : `${n} of ${at.length}`)), session && session.cooks.some(m => !m.cooked && m.status !== 'done') && h('p', { className: 'quiet' }, `Meal prep at ${time(session.at)}, about ${long(session.mins)}. `, h('button', { className: 'small', onclick: () => c.prepGuide(now) }, 'Steps')), now !== today && h('p', { className: 'quiet' }, `Still on ${say(now, { weekday: 'long' })}, since your day isn't over yet.`),
       h('div', { className: 'checks' }, at.map(([on, name, sub, tap]) => h('button', { ariaPressed: String(on), onclick: tap }, h('span', { className: 'dot' }, svg(CHECK)), h('span', {}, h('b', {}, name), sub && h('small', {}, sub))))));
   }
   function late(s, today) {
