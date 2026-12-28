@@ -87,7 +87,7 @@ export function lifeScreens(c) {
     for (let i = 0; i < 42; i++) {
       const d = L.addDays(from, i), out = d.slice(0, 7) !== month;
       if (i % 7 === 0 && i > 27 && out) break;
-      const kinds = [...new Set(X.pieces(s, d).filter(p => p.kind !== 'sleep').map(p => COLOR[p.kind]))], food = s.meals.some(m => m.date === d);
+      const kinds = [...new Set(X.pieces(s, d).filter(p => p.kind !== 'sleep').map(p => COLOR[p.kind]))], food = s.meals.some(m => m.date === d && !m.fast);
       cells.push(h('button', { className: `cell${out ? ' out' : ''}${d === today ? ' now' : ''}`, ariaPressed: String(d === sel), ariaLabel: say(d, { weekday: 'long', month: 'long', day: 'numeric' }), onclick: () => go(d) }, h('b', {}, String(asDate(d).getDate())), h('span', {}, [food && 'food', ...kinds].filter(Boolean).map(k => h('i', { className: k })))));
     }
     return h('div', { className: 'month' }, h('div', { className: 'bar' }, h('h2', {}, say(`${month}-01`, { month: 'long', year: 'numeric' })), h('div', {}, (sel !== today || month !== today.slice(0, 7)) && h('button', { className: 'small', onclick: () => go(today) }, 'Today'), arrow('Month before', LEFT, () => step(-1)), arrow('Next month', RIGHT, () => step(1)))),
@@ -99,8 +99,11 @@ export function lifeScreens(c) {
     const line = (kind, title, sub, open, mark, extra) => h('li', { className: `ev ${kind}` }, h('time', {}, time(it.at)), h('button', { className: 'what', onclick: open }, h('b', {}, title), [sub].flat().filter(Boolean).map(t => h('small', {}, t))), mark || h('span'), extra);
     if (it.type === 'wake') return line('sleep', 'Wake up', it.slept != null ? `You slept ${hrs(it.slept)}, planned ${hrs(it.hours + it.nap)}` : date <= today ? 'Tap to say how long you slept' : `After ${hrs(it.hours)} of sleep${it.nap ? `, plus ${hrs(it.nap)} at work` : ''}`, () => date <= today ? sleepSheet(date, it.slept ?? it.hours + it.nap) : setup());
     if (it.type === 'block') { const b = it.block; return line(COLOR[b.kind], b.title || (X.isNap(b) ? 'Nap' : b.kind === 'sleep' ? 'Go to bed' : X.KINDS[b.kind]), b.kind === 'sleep' ? `${hrs(X.lasts(b) / 60)}, until ${time(X.mins(b.to))}` : `Until ${time(X.mins(b.to))}`, () => blockSheet(b, date), date <= today && ['train', 'stretch', 'other'].includes(b.kind) && tick(it.done, `${b.title || X.KINDS[b.kind]} done`, () => act('blockDone', { date, id: b.id, on: !it.done }))); }
+    const list = days => days.map(d => L.weekday(d)).join(' and ').replace(/ and (?=.* and )/g, ', ');
+    if (it.type === 'prep') return line(`food${it.done ? ' done' : ''}`, `Cook ${it.meal.name}`, `Meal prep: ${it.meal.slot} for ${list(it.days)}`, () => c.openMeal(it.meal, it), date <= today && it.meal.status !== 'done' && tick(it.done, `${it.meal.name} cooked`, () => act('cookAhead', { id: it.meal.id, on: !it.done })));
+    if (it.meal.fast) return line('food', 'Nothing', `Skipping ${it.meal.slot}`, () => c.openMeal(it.meal, it));
     const m = it.meal, done = m.status === 'done', warn = L.mealWarnings(s0, m);
-    return line(`food${done ? ' done' : ''}`, m.name, [it.macros ? `${num(it.macros.kcal)} calories, ${it.macros.protein} g protein` : 'No macros for this one', m.out ? 'Eating out, rough guess' : m.nights ? `Cook today. Makes ${m.nights} meals` : m.of ? (L.freezeIt(s0, m) ? 'Already cooked. Freeze it until then' : m.twist ? `Already cooked. ${m.twist}` : 'Already cooked, just heat it') : ''], () => c.openMeal(m, it), date <= today && (done ? tick(true, `${m.name} eaten`, () => act('mealUndo', { id: m.id })) : tick(false, `I ate ${m.name}`, () => act('mealDone', { id: m.id }))),
+    return line(`food${done ? ' done' : ''}`, m.name, [it.macros ? `${num(it.macros.kcal)} calories, ${it.macros.protein} g protein` : 'No macros for this one', m.out ? 'Eating out, rough guess' : m.cookOn ? (m.cooked ? 'Already cooked' : `Cook it on ${L.weekday(m.cookOn)}`) : m.nights ? `Cook today. Makes ${m.nights} meals` : m.of ? (L.freezeIt(s0, m) ? 'Already cooked. Freeze it until then' : m.twist ? `Already cooked. ${m.twist}` : 'Already cooked, just heat it') : ''], () => c.openMeal(m, it), date <= today && (done ? tick(true, `${m.name} eaten`, () => act('mealUndo', { id: m.id })) : tick(false, `I ate ${m.name}`, () => act('mealDone', { id: m.id }))),
       warn.length > 0 && h('p', { className: 'warn' }, `May contain ${warn.join(', ')}, which you avoid`));
   }
   let s0;
@@ -110,7 +113,8 @@ export function lifeScreens(c) {
     for (const it of items) {
       if (it.type === 'wake') at.push([it.slept != null, it.slept != null ? `Slept ${hrs(it.slept)}` : 'Slept', '', () => sleepSheet(now, it.slept ?? it.hours + it.nap)]);
       else if (it.type === 'block' && ['train', 'stretch', 'other'].includes(it.block.kind)) at.push([it.done, it.block.title || X.KINDS[it.block.kind], time(it.at), () => act('blockDone', { date: now, id: it.block.id, on: !it.done }, true)]);
-      else if (it.type === 'meal') at.push([it.meal.status === 'done', X.EATS[it.meal.slot], it.meal.name, () => act(it.meal.status === 'done' ? 'mealUndo' : 'mealDone', { id: it.meal.id })]);
+      else if (it.type === 'prep') { if (it.meal.status !== 'done') at.push([it.done, 'Meal prep', it.meal.name, () => act('cookAhead', { id: it.meal.id, on: !it.done })]); }
+      else if (it.type === 'meal' && !it.meal.fast) at.push([it.meal.status === 'done', X.EATS[it.meal.slot], it.meal.name, () => act(it.meal.status === 'done' ? 'mealUndo' : 'mealDone', { id: it.meal.id })]);
     }
     if (!at.length) return null;
     const n = at.filter(x => x[0]).length;
@@ -118,7 +122,7 @@ export function lifeScreens(c) {
       h('div', { className: 'checks' }, at.map(([on, name, sub, tap]) => h('button', { ariaPressed: String(on), onclick: tap }, h('span', { className: 'dot' }, svg(CHECK)), h('span', {}, h('b', {}, name), sub && h('small', {}, sub))))));
   }
   function late(s, today) {
-    const past = s.meals.filter(m => m.status === 'planned' && m.date < today), out = [];
+    const past = s.meals.filter(m => m.status === 'planned' && !m.fast && m.date < today), out = [];
     for (const m of past.filter(m => m.slot === 'dinner')) out.push(h('div', { className: 'ask' }, h('h3', {}, m.of ? `Did you eat the ${m.name.toLowerCase()}?` : `Did you make ${m.name}?`), h('p', { className: 'quiet' }, `It was planned for ${L.weekday(m.date)}.`),
       h('div', { className: 'btns' }, h('button', { className: 'main', onclick: () => act('mealDone', { id: m.id }) }, 'Yes'), h('button', { onclick: () => act('mealSkip', { id: m.id }) }, 'No, find a new day'), h('button', { onclick: () => act('mealDrop', { id: m.id }) }, 'Forget it'))));
     const small = past.filter(m => m.slot !== 'dinner').length;
@@ -188,7 +192,7 @@ export function lifeScreens(c) {
       [['Training', d => d.train], ['Stretching', d => d.stretch], ['Meals eaten', d => !d.meals ? null : d.ate === d.meals ? 'done' : d.date < today ? 'missed' : 'planned']].flatMap(([n, get]) => [h('b', {}, n), days.map(d => cell(get(d), `${n}, ${say(d.date, { weekday: 'long' })}`))])),
       h('p', { className: 'quiet' }, 'Tick is done, cross is missed, circle is still planned.')));
 
-    const costs = s.meals.filter(m => m.date >= week && m.date <= end).map(m => L.servingCost(s, m.of && s.meals.find(x => x.id === m.of) || m)), known = costs.filter(x => x != null), budget = L.weeklyBudget(s.profile), spent = Math.round(known.reduce((a, b) => a + b, 0) * s.profile.people);
+    const costs = s.meals.filter(m => !m.fast && m.date >= week && m.date <= end).map(m => L.servingCost(s, m.of && s.meals.find(x => x.id === m.of) || m)), known = costs.filter(x => x != null), budget = L.weeklyBudget(s.profile), spent = Math.round(known.reduce((a, b) => a + b, 0) * s.profile.people);
     if (known.length) out.push(h('section', { className: 'panel' }, h('h2', {}, 'What it costs'), h('p', { className: 'lead' }, `About $${spent} of food in this week's meals${budget ? `, with $${budget} to spend` : ''}.`), budget && h('div', { className: 'meter', role: 'img', ariaLabel: `$${spent} of $${budget}` }, h('i', { style: `width:${Math.min(100, spent / budget * 100)}%` })), h('p', { className: 'quiet' }, `A guess from average Canadian prices, counting only what you use.${known.length < costs.length ? ` ${costs.length - known.length} meals have no price.` : ''}`)));
     const table = h('details', { className: 'panel', open: numbersOpen, ontoggle: e => { numbersOpen = e.target.open; } }, h('summary', {}, 'See all the numbers'), h('div', { className: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, ['Day', 'Calories', 'Protein', 'Carbs', 'Fat', 'Slept'].map(t => h('th', {}, t)))), h('tbody', {}, days.map(d => h('tr', {}, [say(d.date, { weekday: 'short' }), num(d.all.kcal), `${d.all.protein} g`, `${d.all.carbs} g`, `${d.all.fat} g`, d.slept == null ? 'Not logged' : hrs(d.slept)].map(t => h('td', {}, t))))))));
     out.push(table, h('p', { className: 'quiet' }, 'Macros are estimates from everyday food tables, not from the labels on what you buy.'));

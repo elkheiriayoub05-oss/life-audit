@@ -71,9 +71,16 @@ const OPS = {
   allArrived: () => { for (const i of L.shoppingList(state).items) L.tick(state, i.key, true); const n = L.stockUp(state); return `${n} ${n === 1 ? 'thing' : 'things'} added to what you have.`; },
   doneShopping: () => { const n = L.stockUp(state); return `${n} ${n === 1 ? 'thing' : 'things'} moved to the pantry.`; },
   planWeek: a => {
-    const dinners = L.planWeek(state, a), n = L.planSmall(state, a);
-    return !n ? dinners : dinners.startsWith('Your week') ? `${n} meals added. Your shopping list is ready.` : dinners.replace(' Your shopping list', ` Also ${n} breakfasts, lunches and snacks. Your shopping list`);
+    if (a.plan) L.setProfile(state, { plan: a.plan });
+    const prep = L.planPrep(state, { startOver: a.startOver }).reduce((n, x) => n + x.days.length, 0), dinners = L.planWeek(state, { ...a, startOver: false }), n = prep + L.planSmall(state);
+    return !n ? dinners : dinners.startsWith('Your week') ? `${n} meals added. Your shopping list is ready.` : dinners.replace(' Your shopping list', ` Also ${n} other meals. Your shopping list`);
   },
+  setPrep: a => {
+    L.setProfile(state, { prep: a.prep }); if (!state.profile.prep) return 'Saved. Nothing is made ahead now.';
+    const list = L.planPrep(state, { replace: true }), days = [...new Set(list.map(x => x.cookOn))].sort().map(L.weekday);
+    return list.length ? `Saved. You cook on ${days.join(' and ')}, and it's on your calendar.` : 'Saved. The planner follows this from now on.';
+  },
+  cookAhead: a => L.cookAhead(state, a.id, a.on),
   setup: a => { X.setRoutine(state, a); return 'Saved.'; },
   setDays: a => {
     const old = state.routine.about, of = kind => state.blocks.filter(b => b.kind === kind && !b.date).flatMap(b => b.days);
@@ -92,7 +99,7 @@ const OPS = {
   blockDone: a => { X.setDone(state, a.date, a.id, a.on); },
   slept: a => { X.setSlept(state, a.date, a.hours); return a.hours === null ? 'Cleared.' : 'Saved.'; },
   ateAll: a => {
-    const old = state.meals.filter(m => m.status === 'planned' && m.date < S.today && m.slot !== 'dinner');
+    const old = state.meals.filter(m => m.status === 'planned' && !m.fast && m.date < S.today && m.slot !== 'dinner');
     for (const m of old) if (a.yes) L.markDone(state, m.id); else L.dropMeal(state, m.id);
     return a.yes ? 'Nice. Their food came out of the pantry.' : 'Cleared.';
   },
@@ -105,6 +112,7 @@ const OPS = {
   mealDone: a => L.markDone(state, a.id),
   mealUndo: a => L.unmarkDone(state, a.id),
   eatOut: a => L.eatOut(state, a),
+  fast: a => L.fast(state, a),
   freeze: a => L.freeze(state, a.id),
   mealSkip: a => L.skipMeal(state, a.id).text,
   mealMove: a => {
@@ -309,9 +317,11 @@ const form = (op, extra, ...kids) => h('form', { onsubmit: e => { e.preventDefau
 const go = (op, args) => () => { shut(); act(op, args); };
 
 function openMeal(m, it) {
+  if (m.fast) return sheet(h('h2', {}, 'Nothing planned to eat'), h('p', {}, `You're skipping ${m.slot} on ${day(m.date)}.`), h('div', { className: 'btns' }, h('button', { className: 'main', onclick: go('mealDrop', { id: m.id }) }, 'I\'ll eat after all'), h('button', { onclick: shut }, 'Close')));
   const cost = L.servingCost(state, m), done = m.status === 'done', ahead = m.date > S.today, facts = L.macrosOf(state, m);
   sheet(h('h2', {}, m.name), h('p', { className: 'quiet' }, `${X.EATS[m.slot]}, ${day(m.date)}`),
     facts && h('dl', { className: 'macros' }, [['Calories', facts.kcal], ['Protein', `${facts.protein} g`], ['Carbs', `${facts.carbs} g`], ['Fat', `${facts.fat} g`]].map(([k, v]) => h('div', {}, h('dd', {}, String(v)), h('dt', {}, k)))),
+    !done && m.cookOn && h('p', { className: 'quiet' }, m.cooked ? 'Already cooked. It\'s in your fridge.' : `Cook it on ${L.weekday(m.cookOn)}.`), !done && m.cookOn && m.cookOn <= S.today && h('button', { className: m.cooked ? 'wide' : 'wide main', onclick: go('cookAhead', { id: m.id, on: !m.cooked }) }, m.cooked ? 'Uncheck, not cooked yet' : 'I cooked it'),
     !done && h('div', { className: 'btns' }, !ahead && h('button', { className: 'main', onclick: go('mealDone', { id: m.id }) }, m.of || m.out || m.slot !== 'dinner' ? 'Ate it' : 'Made it'), h('button', { onclick: go('mealSwap', { id: m.id }) }, 'Swap'), m.slot === 'dinner' && h('button', { onclick: go('mealSkip', { id: m.id }) }, 'Not that day'), h('button', { onclick: go('mealDrop', { id: m.id }) }, 'Take off')),
     done && h('div', { className: 'btns' }, h('button', { className: 'main', onclick: go('mealUndo', { id: m.id }) }, 'Uncheck, I didn\'t have this')),
     m.macros && h('p', { className: 'quiet' }, 'These numbers are a rough guess.'),

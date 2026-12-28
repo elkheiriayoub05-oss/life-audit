@@ -1,7 +1,7 @@
 // The Meals screen: a week on top, and meals below to drag onto it. Works with a finger, a mouse, or by tapping.
 import * as L from './logic.js';
 import * as X from './life.js';
-import { USUAL } from './foods.js';
+import { DAYS, USUAL } from './foods.js';
 
 const SLOTS = Object.keys(X.EATS);
 const say = (s, o) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d, 12).toLocaleDateString('en-CA', o); };
@@ -51,7 +51,8 @@ export function mealScreen(c) {
   function tray() {
     const all = L.mealBook(c.state(), c.today()), can = all.filter(r => !r.missing.length), pool = shopping ? all : can;
     const groups = [['mine', 'My meals', r => r.mine], ['prep', 'Meal prep', r => !r.mine && r.nights > 1], ...[['breakfast', 'Breakfast'], ['lunch', 'Lunch'], ['snack', 'Snacks'], ['dinner', 'Dinner']].map(([k, n]) => [k, n, r => !r.mine && r.nights === 1 && r.slot === k])];
-    const out = [h('div', { className: 'bar' }, h('h2', {}, shopping ? 'All meals' : 'You can make now'), h('div', {}, h('button', { className: 'small main', onclick: () => edit() }, 'Make my own')))], outBtn = h('button', { onclick: eatOut }, 'I\'m eating out');
+    const out = [h('div', { className: 'bar' }, h('h2', {}, shopping ? 'All meals' : 'You can make now'), h('div', {}, h('button', { className: 'small main', onclick: () => edit() }, 'Make my own')))], fastBtn = h('button', { onclick: () => fasting() }, 'Nothing, I\'m fasting'), outBtn = h('div', { className: 'btns' }, h('button', { onclick: eatOut }, 'I\'m eating out'), fastBtn, h('button', { onclick: prepSheet }, 'My meal prep days'));
+    grab(fastBtn, () => ({ fast: true, name: 'Nothing' }));
     out.push(h('p', { className: 'quiet' }, 'Hold a meal and drag it to a day, or tap it.'), outBtn);
     out.push(h('div', { className: 'filters', role: 'group', ariaLabel: 'Show' }, [['all', 'All'], ...groups].map(([k, n]) => h('button', { ariaPressed: String(k === filter), onclick: () => { filter = k; tray(); } }, n))));
     let shown = 0;
@@ -76,6 +77,23 @@ export function mealScreen(c) {
       r.missing.length > 0 && h('p', { className: 'warn' }, `You'd need to buy ${r.missing.join(', ')}.`), r.nice.length > 0 && h('p', { className: 'quiet' }, `Better with ${r.nice.join(', ')}, but fine without.`),
       r.steps && h('p', { className: 'steps' }, r.steps), h('h3', {}, 'What goes in'), h('ul', {}, r.ingredients.map(i => h('li', { className: 'row pan' }, h('span', {}, i.name), h('span', { className: 'qty' }, i.qty == null ? '' : `${i.qty}${i.unit ? ` ${i.unit}` : ''}`)))),
       h('div', { className: 'btns' }, r.mine && h('button', { onclick: () => { shut(); edit(r); } }, 'Edit'), r.mine && h('button', { onclick: () => { shut(); act('deleteRecipe', { id: r.key }); } }, 'Delete'), h('button', { onclick: shut }, 'Close')));
+  }
+  /** Which meals on which weekdays get made ahead. */
+  function prepSheet() {
+    if (Date.now() - ended < 400) return;
+    const now = c.state().profile.prep || {}, on = Object.fromEntries(DAYS.map(d => [d, new Set(now[d])]));
+    const row = d => h('div', { className: 'preprow', role: 'group', ariaLabel: d }, h('b', {}, d.slice(0, 3)), SLOTS.map(s => { const b = h('button', { type: 'button', ariaPressed: String(on[d].has(s)), ariaLabel: `${d} ${X.EATS[s]}`, onclick: () => { on[d].has(s) ? on[d].delete(s) : on[d].add(s); b.ariaPressed = String(on[d].has(s)); } }, X.EATS[s] === 'Breakfast' ? 'Bfast' : X.EATS[s]); return b; }));
+    sheet(h('h2', {}, 'What do you meal prep?'), h('p', { className: 'quiet' }, 'Tap the meals you want made ahead. Days in a row share one cook, on a day you have time.'), h('div', { className: 'prepgrid' }, DAYS.map(row)),
+      h('div', { className: 'btns' }, h('button', { className: 'main', onclick: () => { if (act('setPrep', { prep: Object.fromEntries(DAYS.map(d => [d, [...on[d]]])) })) shut(); } }, 'Save'), h('button', { onclick: shut }, 'Close')));
+  }
+  /** Skip some meals, or all of them, on the open day. */
+  function fasting(dropped) {
+    if (!dropped && Date.now() - ended < 400) return;
+    const on = new Set(SLOTS.filter(s => mealAt(date, s)?.fast)), pick = h('div', { className: 'pick', role: 'group', ariaLabel: 'Meals to skip' });
+    const draw = () => pick.replaceChildren(...SLOTS.map(s => h('button', { type: 'button', ariaPressed: String(on.has(s)), onclick: () => { on.has(s) ? on.delete(s) : on.add(s); draw(); } }, X.EATS[s])), h('button', { type: 'button', ariaPressed: String(on.size === SLOTS.length), onclick: () => { const all = on.size === SLOTS.length; SLOTS.forEach(s => all ? on.delete(s) : on.add(s)); draw(); } }, 'Whole day'));
+    draw();
+    sheet(h('h2', {}, `Fasting on ${say(date, { weekday: 'long' })}`), h('p', { className: 'quiet' }, 'Tap the meals you\'re skipping. Food planned for them stays in your kitchen, and a dinner or meal prep moves to another day.'), pick,
+      h('div', { className: 'btns' }, h('button', { className: 'main', onclick: () => { if (act('fast', { date, slots: [...on] })) shut(); } }, 'Save'), h('button', { onclick: shut }, 'Close')));
   }
   /** Eating somewhere else on the open day. */
   function eatOut() {
@@ -147,7 +165,8 @@ export function mealScreen(c) {
     const was = cancel(e); if (!was?.over) return;
     const { day, slot } = was.over.dataset, to = day || date, { key, id } = was.load;
     if (day) date = day;
-    if (key) act('placeRecipe', { key, date: to, slot: slot || was.load.slot });
+    if (was.load.fast) { if (slot) act('fast', { date: to, slots: [slot], only: true }); else { board(); fasting(true); } }
+    else if (key) act('placeRecipe', { key, date: to, slot: slot || was.load.slot });
     else act('placeMeal', { id, date: to, slot: slot || c.state().meals.find(m => m.id === id)?.slot });
     board();
   }

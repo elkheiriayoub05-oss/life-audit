@@ -140,6 +140,13 @@ export const SMALL = SMALL_TEXT.trim().split('\n').map(line => {
 // More meals for the Meals tab, mostly from foods people already have at home. Amounts for 2 people. "prep" ones make several meals at once.
 // name | slot | minutes | main | who it suits besides everyone, or prep | food | steps
 const MORE_TEXT = `
+Overnight banana peanut butter oats | breakfast | 8 | oats | prep, cold, vegan, vegetarian | 120 g oats; 500 ml protein almond milk; 2 bananas; 2 tbsp peanut butter + cinnamon | Stir the oats, almond milk, peanut butter and cinnamon together and let it sit in the fridge overnight. Slice the banana on top when you eat.
+Potato, egg and pepper breakfast boxes | breakfast | 35 | eggs | prep, vegetarian | 8 eggs; 500 g potatoes; 1 pepper; 1 onion + olive oil, paprika | Fry small cubes of potato with a lid on for 10 minutes until soft. Add the pepper, onion and paprika until golden, then scramble in the eggs until fully set.
+Beef, egg and rice breakfast boxes | breakfast | 25 | beef | prep | 200 g ground beef; 4 eggs; 150 g rice; 100 g spinach; 2 tbsp soy sauce + chili flakes | Cook the rice. Brown the beef until cooked through, stir in the spinach and soy sauce, then scramble in the eggs until fully set. Serve on the rice.
+Boiled egg and banana packs | snack | 12 | eggs | prep, cold, vegetarian | 4 eggs; 2 bananas | Boil the eggs for 10 minutes and cool them in cold water. Keep them in their shells in the fridge and grab a banana with them.
+Peanut butter oat bites | snack | 10 | oats | prep, cold, vegetarian | 100 g oats; 4 tbsp peanut butter; 2 tbsp honey + cinnamon | Mash it all together, roll it into small balls and chill them for half an hour.
+Bean dip and carrot packs | snack | 10 | beans | prep, cold, vegan, vegetarian, lowcarb | 1 can canned beans; 4 carrots; 1 lemon; 1 clove garlic + olive oil, cumin | Mash the drained beans with lemon, crushed garlic, oil and cumin. Pack it with carrot sticks.
+Hummus, egg and carrot packs | snack | 12 | hummus | prep, cold, vegetarian | 4 eggs; 100 g hummus; 4 carrots | Boil the eggs for 10 minutes and cool them in cold water. Pack them with hummus and carrot sticks.
 Nugget, rice and broccoli boxes | dinner | 30 | nuggets | prep | 400 g chicken nuggets; 200 g rice; 300 g broccoli; 1 lemon + olive oil, chili flakes | Heat the nuggets in the oven or air fryer as the pack says, until steaming hot in the middle. Cook the rice and roast or steam the broccoli. Pack it in boxes with lemon and chili flakes.
 Nugget and potato tray | dinner | 45 | nuggets | prep | 400 g chicken nuggets; 700 g potatoes; 2 peppers; 1 onion + olive oil, paprika | Roast cubes of potato, the peppers and the onion with oil and paprika at 220 C for 20 minutes. Add the nuggets for as long as the pack says, until everything is steaming hot.
 Spicy tomato nugget pasta | dinner | 30 | nuggets | prep | 400 g chicken nuggets; 200 g pasta; 1 can canned tomatoes; 1 onion; 3 cloves garlic; 100 g spinach + olive oil, oregano, chili flakes | Cook the pasta. Soften the onion and garlic, add the tomatoes and simmer 10 minutes, then stir in the spinach and pasta. Heat the nuggets in the oven or air fryer as the pack says, until steaming hot in the middle. Slice them on top, and pack them apart from the sauce so they stay crisp.
@@ -180,5 +187,5 @@ Chicken and bean soup | dinner | 40 | chicken | prep | 400 g chicken; 1 can cann
 export const MORE = MORE_TEXT.trim().split('\n').map(line => {
   const [name, slot, mins, main, diets, food, steps] = line.split('|').map(x => x.trim());
   const [counted, basics = ''] = food.split(' + '), tags = diets.split(', ').filter(Boolean);
-  return { name, slot, mins: Number(mins), main, steps, batch: tags.includes('prep'), diets: tags.filter(t => t !== 'prep'), items: counted.split('; '), basics: basics.split(', ').filter(Boolean) };
+  return { name, slot, mins: Number(mins), main, steps, batch: tags.includes('prep'), cold: tags.includes('cold'), diets: tags.filter(t => t !== 'prep' && t !== 'cold'), items: counted.split('; '), basics: basics.split(', ').filter(Boolean) };
 });

@@ -19,6 +19,8 @@ How to work:
 - When they already cooked something, save it with update_pantry as "cooked ..." with its weight and expires_in_days 3, then, if they say when they want to eat it, plan it on those days with plan_meals and keep_planned true: split the weight over the meals (lunch and dinner count as two), add sides they have, and use that same pantry name. Don't take raw food out of the pantry unless they say it's used up; ask if it matters.
 - "chicken nuggets" are bought already cooked and kept in the freezer; once heated for meal prep they are "cooked chicken nuggets" and keep 3 days.
 - They are happy to buy food for a plan; anything missing goes on the shopping list by itself. You can't place orders: the Order on DoorDash button on the shopping list copies the list for them.
+- "prep" in About them says which meals on which weekdays they want made ahead. Keep to it when planning: one cook covers those days, made on a day with time, at most 3 days before. Change it with update_about_me. When they say they cooked something planned ahead, use mark_meal with "cooked".
+- Sometimes they fast. Use fasting for the meals they skip; don't plan food there, and don't push them to eat. A meal called "Nothing" is a fast.
 - If they ticked something by mistake, use mark_meal with "not_made". "I'm out of" or "it's gone" means remove_from_pantry.
 - They talk casually and often say several things at once. Do all of them.
 - If they say a meal did not happen, use mark_meal with "skipped"; the app finds the new day. If they made it, use "made". If they no longer want it, use "remove".
@@ -39,6 +41,11 @@ const strings = { type: 'array', items: { type: 'string' } };
 
 const MACROS = { type: 'object', properties: Object.fromEntries(['kcal', 'protein', 'carbs', 'fat'].map(k => [k, { type: 'number' }])) };
 export const TOOLS = [
+  {
+    name: 'fasting', description: 'They eat nothing for these meals on a day. slots is the full list for that day; an empty list ends the fast. A dinner or meal prep planned there moves to another day.',
+    input_schema: { type: 'object', required: ['date', 'slots'], properties: { date: { type: 'string', description: 'YYYY-MM-DD, today or later' }, slots: { type: 'array', items: { type: 'string', enum: L.SLOTS } } } },
+    run: (s, i, today) => L.fast(s, i, today),
+  },
   {
     name: 'eating_out', description: 'They eat at a restaurant, order in, or eat at someone else\'s place. A dinner planned there moves to another day.',
     input_schema: { type: 'object', required: ['date', 'slot', 'place', 'macros'], properties: { date: { type: 'string', description: 'YYYY-MM-DD, today or later' }, slot: { type: 'string', enum: L.SLOTS }, place: { type: 'string', description: 'The place, or what they eat' }, macros: { ...MACROS, description: 'Your rough guess for the whole meal' } } },
@@ -97,13 +104,14 @@ export const TOOLS = [
   },
   {
     name: 'mark_meal', description: 'Record what happened to a planned meal.',
-    input_schema: { type: 'object', required: ['meal_id', 'what'], properties: { meal_id: { type: 'string' }, what: { type: 'string', enum: ['made', 'not_made', 'skipped', 'remove'], description: 'not_made unticks a meal ticked by mistake' } } },
+    input_schema: { type: 'object', required: ['meal_id', 'what'], properties: { meal_id: { type: 'string' }, what: { type: 'string', enum: ['made', 'not_made', 'cooked', 'skipped', 'remove'], description: 'not_made unticks a meal ticked by mistake; cooked means it is made ahead but not eaten yet' } } },
     run: (s, i, today) => {
       if (i.what === 'made') return L.markDone(s, i.meal_id, today);
+      if (i.what === 'cooked') return L.cookAhead(s, i.meal_id);
       if (i.what === 'not_made') return L.unmarkDone(s, i.meal_id);
       if (i.what === 'skipped') return L.skipMeal(s, i.meal_id, today).text;
       if (i.what === 'remove') return L.dropMeal(s, i.meal_id);
-      throw new Error('what must be made, not_made, skipped or remove');
+      throw new Error('what must be made, not_made, cooked, skipped or remove');
     },
   },
   {
@@ -119,6 +127,7 @@ export const TOOLS = [
         people: { type: 'number', description: 'How many people they cook for' },
         budget: { type: 'string', description: 'For example "$90 a week"' }, stores: strings,
         busyDays: { ...strings, description: 'Weekdays with no time to cook, in English' },
+        prep: { type: 'object', description: 'Meals made ahead per weekday, replaces the whole rule: {"Tuesday":["breakfast","lunch"]}' },
         units: { type: 'string', enum: ['metric', 'us'] }, notes: { type: 'string', description: 'Tastes, kitchen equipment, cooking time' },
       },
     },
@@ -132,7 +141,7 @@ const amt = i => `${i.name}${i.qty != null ? `, ${i.qty}${i.unit ? ' ' + i.unit 
 export function snapshot(state, today) {
   const { items: list } = L.shoppingList(state, today);
   const day = d => `${L.weekday(d)} ${d}`;
-  const meal = m => `[${m.id.slice(0, 8)}] ${day(m.date)} ${m.slot}: ${m.name} (${m.ingredients.map(amt).join('; ')})`;
+  const meal = m => `[${m.id.slice(0, 8)}] ${day(m.date)} ${m.slot}: ${m.name}${m.cooked ? ', already cooked' : m.cookOn ? `, cook it on ${day(m.cookOn)}` : ''} (${m.ingredients.map(amt).join('; ')})`;
   const part = (title, rows) => `${title}:\n${rows.length ? rows.join('\n') : '(none)'}`;
   return [
     `Today is ${day(today)}. The next days: ${[1, 2, 3, 4, 5, 6, 7].map(n => day(L.addDays(today, n))).join(', ')}.`,

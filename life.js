@@ -72,6 +72,7 @@ export function dayItems(state, date) {
   const log = logOf(state, date), out = [], woke = wokeUp(state, date);
   if (woke) out.push({ type: 'wake', at: woke.at, hours: lasts(woke.b) / 60, nap: napHours(state, date), slept: log.slept });
   for (const b of onDate(state, date)) out.push({ type: 'block', at: startOf(b), block: b, done: log.done.includes(b.id) });
+  for (const m of state.meals) if (m.cookOn === date) out.push({ type: 'prep', at: mins(state.routine.eatDays?.[weekday(date)]?.dinner || state.routine.eat.dinner) + 45, meal: m, done: !!m.cooked || m.status === 'done', days: state.meals.filter(x => x === m || x.of === m.id).map(x => x.date).sort() });
   for (const m of state.meals) if (m.date === date) { const t = mins(eatTime(state, m)); out.push({ type: 'meal', at: t < LATE ? t + 1440 : t, meal: m, macros: macrosOf(state, m) }); }
   return out.sort((a, b) => a.at - b.at || (a.type === 'wake' ? -1 : 0));
 }
@@ -89,7 +90,7 @@ const ZERO = { kcal: 0, protein: 0, carbs: 0, fat: 0 };
 /** Macros of a day: everything planned or eaten, and only what was eaten. unknown = meals without numbers. */
 export function dayMacros(state, date) {
   let all = ZERO, eaten = ZERO, unknown = 0, meals = 0;
-  for (const m of state.meals) if (m.date === date) { const x = macrosOf(state, m); meals++; if (!x) { unknown++; continue; } all = ADD(all, x); if (m.status === 'done') eaten = ADD(eaten, x); }
+  for (const m of state.meals) if (m.date === date && !m.fast) { const x = macrosOf(state, m); meals++; if (!x) { unknown++; continue; } all = ADD(all, x); if (m.status === 'done') eaten = ADD(eaten, x); }
   return { all, eaten, unknown, meals };
 }
 
