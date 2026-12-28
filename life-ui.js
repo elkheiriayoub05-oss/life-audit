@@ -13,6 +13,26 @@ const COLOR = { sleep: 'sleep', work: 'work', train: 'move', stretch: 'move', ot
 const num = n => n.toLocaleString('en-CA');
 export const macroText = m => m ? `${num(m.kcal)} calories, ${m.protein} g protein, ${m.carbs} g carbs, ${m.fat} g fat` : 'No macros for this one';
 
+/** The seven days, each with its own wake up, bed and work times. Changes `days` as they're set. */
+export function dayEditor(h, days) {
+  const box = h('div', { className: 'dayeditor' }), nice = t => t ? time(X.mins(t)).replace(':00', '') : 'not set'; let open = 'Monday', copied = '';
+  const input = (label, value, set) => h('label', {}, label, h('input', { type: 'time', value, onchange: e => { set(e.target.value); copied = ''; draw(); } }));
+  function draw() {
+    box.replaceChildren(...DAYS.map(d => {
+      const x = days[d], on = d === open, late = x.wake && x.bed && X.mins(x.bed) < X.mins(x.wake);
+      const head = h('button', { type: 'button', className: 'dayrow', ariaExpanded: String(on), onclick: () => { open = on ? '' : d; copied = ''; draw(); } }, h('b', {}, d), h('span', {}, `Up ${nice(x.wake)}, bed ${nice(x.bed)}`), h('span', {}, x.work ? `Work ${nice(x.work.from)} to ${nice(x.work.to)}` : 'No work'));
+      if (!on) return head;
+      const work = (v, name) => h('button', { type: 'button', ariaPressed: String(!!x.work === v), onclick: () => { x.work = v ? x.work || { ...(Object.values(days).find(y => y.work)?.work || { from: '09:00', to: '17:00' }) } : null; copied = ''; draw(); } }, name);
+      return h('div', { className: 'dayopen' }, head,
+        h('div', { className: 'two' }, input('Wake up', x.wake, v => { x.wake = v; }), input('Go to bed', x.bed, v => { x.bed = v; })),
+        late && h('p', { className: 'quiet' }, `Bed is after midnight, so that's ${nice(x.bed)} on ${DAYS[(DAYS.indexOf(d) + 1) % 7]}.`),
+        h('h4', {}, 'Do you work?'), h('div', { className: 'pick' }, work(false, 'No'), work(true, 'Yes')),
+        x.work && h('div', { className: 'two' }, input('Start', x.work.from, v => { x.work.from = v; }), input('End', x.work.to, v => { x.work.to = v; })),
+        h('h4', {}, 'Tap the days that are the same'), h('div', { className: 'pick days' }, DAYS.filter(o => o !== d).map(o => h('button', { type: 'button', ariaLabel: `Make ${o} the same as ${d}`, ariaPressed: String(JSON.stringify(days[o]) === JSON.stringify(x)), onclick: () => { days[o] = structuredClone(x); copied = `${o} is now the same as ${d}.`; draw(); } }, o.slice(0, 3)))), h('p', { className: 'quiet', role: 'status' }, copied));
+    }));
+  }
+  draw(); return box;
+}
 export function lifeScreens(c) {
   const { h, act, sheet, shut, wizard } = c;
   let sel = null, month = null, week = null, metric = 'protein', picked = {}, numbersOpen = false;
@@ -20,27 +40,22 @@ export function lifeScreens(c) {
   const chips = (on, name) => { const set = new Set(on); return [set, h('div', { className: 'pick days', role: 'group', ariaLabel: name }, DAYS.map(d => { const b = h('button', { type: 'button', ariaPressed: String(set.has(d)), ariaLabel: d, onclick: () => { set.has(d) ? set.delete(d) : set.add(d); b.ariaPressed = String(set.has(d)); } }, d.slice(0, 3)); return b; }))]; };
   const field = (label, props) => h('label', {}, label, h('input', props));
   const timeField = (label, name, value) => field(label, { type: 'time', name, value: value || '' });
-  const twoTimes = (a, b, name, block) => h('div', { className: 'two' }, timeField(a, `${name}From`, block?.from), timeField(b, `${name}To`, block?.to));
   const foot = (main, ...more) => h('div', { className: 'btns' }, h('button', { className: 'main' }, main), ...more, h('button', { type: 'button', onclick: shut }, 'Close'));
   const read = f => Object.fromEntries([...f.elements].filter(e => e.name).map(e => [e.name, e.value]));
 
   // ---------- setting it up ----------
   function setup() {
-    const s = c.state(), first = kind => s.blocks.find(b => b.kind === kind && !b.date), r = s.routine;
-    const [work, workChips] = chips(first('work')?.days || [], 'Work days'), [train, trainChips] = chips(first('train')?.days || [], 'Training days'), [stretch, stretchChips] = chips(first('stretch')?.days || [], 'Stretching days');
-    const f = h('form', { onsubmit: e => {
-      e.preventDefault(); const v = read(f), of = (kind, days) => ({ kind, days: [...days], from: v[`${kind}From`], to: v[`${kind}To`] });
-      if (act('setup', { blocks: [of('sleep', first('sleep')?.days || DAYS), of('work', work), of('train', train), of('stretch', stretch)], eat: { breakfast: v.breakfast, lunch: v.lunch, snack: v.snack, dinner: v.dinner }, goals: { kcal: v.kcal, protein: v.protein } })) shut();
-    } },
-      h('h3', {}, 'Sleep'), twoTimes('Go to bed', 'Wake up', 'sleep', first('sleep')),
-      h('h3', {}, 'Work'), workChips, twoTimes('Start', 'End', 'work', first('work')), h('p', { className: 'quiet' }, 'Shifts change every week? Leave this empty and add each shift on its day in the calendar.'),
-      h('h3', {}, 'Training'), trainChips, twoTimes('Start', 'End', 'train', first('train')),
-      h('h3', {}, 'Stretching'), stretchChips, twoTimes('Start', 'End', 'stretch', first('stretch')),
-      h('h3', {}, 'Eating'), h('div', { className: 'two' }, Object.entries(X.EATS).map(([k, name]) => timeField(name, k, r.eat[k]))), r.eatDays && h('p', { className: 'quiet' }, `${Object.keys(r.eatDays).join(', ')} ${Object.keys(r.eatDays).length === 1 ? 'has its' : 'have their'} own eating times. To change those, tap a meal on that day.`),
-      h('button', { type: 'button', className: 'wide', onclick: () => { const v = read(f), out = f.querySelector('#fit'); if (!v.sleepFrom || !v.sleepTo) { out.textContent = 'Fill in your sleep times first.'; return; } const t = X.suggestEating(v.sleepTo, v.sleepFrom); for (const k in t) f.elements[k].value = t[k]; out.textContent = 'Spread over the hours you\'re awake. Change any you like.'; } }, 'Work out eating times from my sleep'), h('p', { className: 'quiet', id: 'fit', role: 'status' }, ''),
+    const s = c.state(), days = X.daysOf(s);
+    sheet(h('h2', {}, 'Your days'), h('p', { className: 'quiet' }, 'Tap a day to change it. Training and meals move only on the days you change.'), dayEditor(h, days),
+      h('div', { className: 'btns' }, h('button', { className: 'main', onclick: () => { if (act('setDays', { days })) shut(); } }, 'Save'), h('button', { onclick: eating }, 'Meal times and goals'), h('button', { onclick: shut }, 'Close')),
+      h('p', { className: 'quiet' }, 'To change training, tap it in the calendar.'));
+  }
+  function eating() {
+    const r = c.state().routine, own = Object.keys(r.eatDays || {});
+    sheet(h('h2', {}, 'Meal times and goals'), h('form', { onsubmit: e => { e.preventDefault(); const v = read(e.target); if (act('setup', { eat: { breakfast: v.breakfast, lunch: v.lunch, snack: v.snack, dinner: v.dinner }, goals: { kcal: v.kcal, protein: v.protein } })) shut(); } },
+      h('h3', {}, 'Usual meal times'), h('div', { className: 'two' }, Object.entries(X.EATS).map(([k, name]) => timeField(name, k, r.eat[k]))), own.length > 0 && h('p', { className: 'quiet' }, `${own.join(', ')} ${own.length === 1 ? 'has its' : 'have their'} own meal times. To change those, tap a meal on that day.`),
       h('h3', {}, 'Daily goals, if you want them'), h('div', { className: 'two' }, field('Protein (g)', { name: 'protein', inputMode: 'numeric', value: r.goals.protein ?? '' }), field('Calories', { name: 'kcal', inputMode: 'numeric', value: r.goals.kcal ?? '' })),
-      h('p', { className: 'quiet' }, 'A common guide for people who train is about 1.6 g of protein per kg you weigh.'), foot('Save'));
-    sheet(h('h2', {}, 'Your days'), h('p', { className: 'quiet' }, 'Fill in what you know and leave the rest empty. You can change it any time.'), f);
+      h('p', { className: 'quiet' }, 'A common guide for people who train is about 1.6 g of protein per kg you weigh.'), foot('Save')));
   }
   function blockSheet(b, date) {
     const isNew = !b, [days, dayChips] = chips(b?.days?.length ? b.days : [L.weekday(date)], 'Days');

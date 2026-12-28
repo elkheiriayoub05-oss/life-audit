@@ -7,7 +7,7 @@ import { PLANS } from './recipes.js';
 import { TYPICAL_WEEK } from './prices.js';
 import { storeTip } from './storage.js';
 import * as X from './life.js';
-import { lifeScreens } from './life-ui.js';
+import { dayEditor, lifeScreens } from './life-ui.js';
 import { mealScreen } from './meals-ui.js';
 
 const $ = id => document.getElementById(id);
@@ -74,18 +74,14 @@ const OPS = {
     const dinners = L.planWeek(state, a), n = L.planSmall(state, a);
     return !n ? dinners : dinners.startsWith('Your week') ? `${n} meals added. Your shopping list is ready.` : dinners.replace(' Your shopping list', ` Also ${n} breakfasts, lunches and snacks. Your shopping list`);
   },
-  setup: a => {
-    for (const b of a.blocks) {
-      const old = state.blocks.find(x => x.kind === b.kind && !x.date), name = X.KINDS[b.kind];
-      if (!b.from && !b.to && (b.kind === 'sleep' || !b.days.length)) { if (old) X.removeBlock(state, old.id); continue; }
-      if (!b.days.length) { if (old) { X.removeBlock(state, old.id); continue; } throw new Error(`${name}: pick the days too.`); }
-      if (!b.from || !b.to) throw new Error(`${name}: fill in both times.`);
-      X.saveBlock(state, { ...b, id: old?.id, title: old?.title });
-    }
-    X.setRoutine(state, a); return 'Your days are set.';
+  setup: a => { X.setRoutine(state, a); return 'Saved.'; },
+  setDays: a => {
+    const old = state.routine.about, of = kind => state.blocks.filter(b => b.kind === kind && !b.date).flatMap(b => b.days);
+    X.autoPlan(state, { goal: 'fit', when: 'after', ...old, days: a.days, trainDays: of('train'), stretch: of('stretch').length > 0 }); return 'Your days are saved.';
   },
   autoPlan: a => {
     const text = X.autoPlan(state, a); let food = '';
+    if (state.welcomed && state.meals.some(m => m.status === 'planned' && m.date >= L.todayStr())) return 'Saved. Your meals stayed as they were.';
     try { food = OPS.planWeek({}); } catch (e) { food = e.message; }
     return food.startsWith('Your week') ? text : `${text} ${food}`;
   },
@@ -265,28 +261,22 @@ const FOOD_STEPS = [
   () => ['What\'s in your kitchen?', 'Tap what you have. Your meals will use it first.', ...foodPicker(false)],
 ];
 const answers = () => {
-  const old = state.routine.about, of = kind => state.blocks.find(b => b.kind === kind && !b.date), work = of('work'), sleep = of('sleep');
-  return { goal: 'fit', kg: null, portion: state.profile.portion || 1, bed: '23:00', wake: '07:00', train: 3, when: 'after', stretch: true, ...old, ...(sleep && { bed: sleep.from, wake: sleep.to }), work: work ? { days: work.days, from: work.from, to: work.to } : { days: [], from: '09:00', to: '17:00', ...old?.work, ...(old && !work && { days: [] }) } };
+  const old = state.routine.about, trainDays = state.blocks.filter(b => b.kind === 'train' && !b.date).flatMap(b => b.days);
+  return { goal: 'fit', kg: null, when: 'after', stretch: true, ...old, portion: state.profile.portion || 1, days: X.daysOf(state), trainDays: old || trainDays.length ? trainDays : ['Monday', 'Wednesday', 'Friday'] };
 };
 const choice = (options, now, tap) => h('div', { className: 'pick' }, options.map(([v, label]) => pick(label, v === now, () => { tap(v); welcome(); })));
-const when = (label, obj, key) => h('label', {}, label, h('input', { type: 'time', value: obj[key], id: `w-${key}`, onchange: e => { obj[key] = e.target.value; } }));
 const LIFE_STEPS = [
   () => ['What do you want most?', 'A few questions, then the app plans your week.', choice([['muscle', 'Build muscle'], ['lose', 'Lose fat'], ['fit', 'Stay fit and feel better']], ans.goal, v => { ans.goal = v; }),
     h('label', { className: 'gap' }, 'Your weight, if you want a protein goal', h('input', { id: 'w-kg', inputMode: 'decimal', value: ans.kg ? Math.round(ans.kg * (ans.lb ? 2.2046 : 1) * 10) / 10 : '', placeholder: 'Leave empty to skip', oninput: e => { ans.kg = Number(e.target.value.replace(',', '.')) / (ans.lb ? 2.2046 : 1) || null; } })),
     h('div', { className: 'pick gap' }, [[false, 'kg'], [true, 'lb']].map(([v, n]) => pick(n, !!ans.lb === v, () => { const typed = Number($('w-kg').value.replace(',', '.')); ans.lb = v; ans.kg = typed / (v ? 2.2046 : 1) || null; welcome(); }))),
     h('h3', {}, 'How much do you eat?'), choice([[1, 'Normal'], [1.25, 'A lot'], [1.5, 'A whole lot']], ans.portion, v => { ans.portion = v; })],
-  () => ['When do you sleep?', 'Pick what you want a normal night to look like.', choice([['22:30-06:30', '10:30 PM to 6:30 AM'], ['23:30-07:30', '11:30 PM to 7:30 AM'], ['01:00-09:00', '1 AM to 9 AM']], `${ans.bed}-${ans.wake}`, v => { [ans.bed, ans.wake] = v.split('-'); }),
-    h('h3', {}, 'Or set your own'), h('div', { className: 'two' }, when('Go to bed', ans, 'bed'), when('Wake up', ans, 'wake'))],
-  () => ['When do you work or study?', 'Tap your days. Shifts that change, or no work? Tap nothing and go on.', h('div', { className: 'pick' }, DAYS.map(d => pick(d, ans.work.days.includes(d), () => { ans.work.days = flip(ans.work.days, d); welcome(); }))),
-    ans.work.days.length > 0 && h('div', { className: 'two' }, when('Start', ans.work, 'from'), when('End', ans.work, 'to')), h('p', { className: 'quiet gap' }, 'You can add single shifts in the calendar later.')],
-  () => ['How often do you want to train?', 'New to it? 2 or 3 days is a good start.', choice([[0, 'Not now'], [2, '2 days'], [3, '3 days'], [4, '4 days'], [5, '5 days']], ans.train, v => { ans.train = v; }),
-    ans.train > 0 && [h('h3', {}, 'When suits you best?'), choice([['morning', 'Morning'], ['after', ans.work.days.length ? 'After work' : 'Around midday'], ['evening', 'Evening']], ans.when, v => { ans.when = v; })],
+  () => ['What do your days look like?', 'Every day can be different. Tap a day, set its times, then tap the days that are the same.', dayEditor(h, ans.days)],
+  () => ['Which days do you want to train?', 'New to it? 2 or 3 days is a good start. Tap nothing if not now.', h('div', { className: 'pick' }, DAYS.map(d => pick(d, ans.trainDays.includes(d), () => { ans.trainDays = flip(ans.trainDays, d); welcome(); }))),
+    ans.trainDays.length > 0 && [h('h3', {}, 'When suits you best?'), choice([['morning', 'After waking up'], ['after', 'After work'], ['evening', 'Evening']], ans.when, v => { ans.when = v; })],
     h('h3', {}, 'Stretch for 10 minutes before bed?'), choice([[true, 'Yes'], [false, 'No']], ans.stretch, v => { ans.stretch = v; })],
 ];
 const steps = () => lifeOnly ? LIFE_STEPS : [...LIFE_STEPS, ...FOOD_STEPS];
-function wizard(sure) {
-  if (sure !== true && ['sleep', 'work'].some(k => state.blocks.filter(b => b.kind === k && !b.date).length > 1)) return sheet(h('h2', {}, 'Start your times over?'), h('p', {}, 'You have different times on different days. Planning again replaces them with one simple routine. Your meals stay.'), h('div', { className: 'btns' }, h('button', { onclick: () => { shut(); wizard(true); } }, 'Start over'), h('button', { className: 'main', onclick: shut }, 'Keep my times')));
-  ans = answers(); step = 0; lifeOnly = inWelcome = true; show('cal'); }
+function wizard() { ans = answers(); step = 0; lifeOnly = inWelcome = true; show('cal'); }
 function adder(placeholder, add) {
   const input = h('input', { placeholder, ariaLabel: placeholder, id: 'adder' });
   return h('form', { className: 'add', onsubmit: e => { e.preventDefault(); const v = input.value.trim(); if (v) add(v); } }, input, h('button', {}, 'Add'));
@@ -299,10 +289,9 @@ function welcome() {
   ans ||= answers();
   const all = steps(), box = $('welcome'), top = box.scrollTop, last = step === all.length - 1;
   const [title, sub, ...rest] = all[step]();
-  $('welcomebody').replaceChildren(h('div', { className: 'steps-bar', ariaHidden: 'true' }, all.map((_, i) => h('i', { className: i <= step ? 'on' : '' }))), h('h2', {}, title), h('p', { className: 'quiet' }, sub), ...rest.flat(Infinity).filter(Boolean),
+  $('welcomebody').replaceChildren(h('div', { className: 'leave' }, h('button', { className: 'small', onclick: () => finish(false) }, state.welcomed ? 'Close' : 'Skip')), h('div', { className: 'steps-bar', ariaHidden: 'true' }, all.map((_, i) => h('i', { className: i <= step ? 'on' : '' }))), h('h2', {}, title), h('p', { className: 'quiet' }, sub), ...rest.flat(Infinity).filter(Boolean),
     h('div', { className: 'next' }, step > 0 && h('button', { onclick: () => { step--; welcome(); box.scrollTop = 0; } }, 'Back'),
-      (lifeOnly ? step === 0 : last) && h('button', { onclick: () => finish(false) }, lifeOnly ? 'Not now' : 'Look around'),
-      h('button', { className: 'main', onclick: () => { if (last) return finish(true); step++; welcome(); box.scrollTop = 0; } }, last ? 'Plan my week' : 'Next')));
+      h('button', { className: 'main', onclick: () => { if (step === 1) try { X.checkDays(ans.days); } catch (e) { return toast(e.message); } if (last) return finish(true); step++; welcome(); box.scrollTop = 0; } }, last ? state.welcomed ? 'Save' : 'Plan my week' : 'Next')));
   box.scrollTop = top;
 }
 

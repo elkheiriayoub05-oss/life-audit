@@ -115,46 +115,112 @@ export function weekStats(state, start, today) {
 // ---------- planning it for someone from a few answers ----------
 const SPREAD = { 2: ['Monday', 'Thursday'], 3: ['Monday', 'Wednesday', 'Friday'], 4: ['Monday', 'Tuesday', 'Thursday', 'Saturday'], 5: ['Monday', 'Tuesday', 'Wednesday', 'Friday', 'Saturday'] };
 const PROTEIN = { muscle: 1.6, lose: 1.6, fit: 1.2 }; // grams per kg a day, common guides for active people
-const wrap = n => ((n % 1440) + 1440) % 1440;
-const hits = (a, aLen, b, bLen) => wrap(b - a) < aLen || wrap(a - b) < bLen;
-/** a: { goal, kg, bed, wake, work: { days, from, to } | null, train: 0-5, when: 'morning' | 'after' | 'evening', stretch }. Replaces the weekly sleep, work, training and stretching; keeps single days and everything else. */
+const wrap = (n, all = 1440) => ((n % all) + all) % all, WEEK = 10080;
+const MON = [...WEEKDAYS.slice(1), WEEKDAYS[0]], after = d => MON[(MON.indexOf(d) + 1) % 7], base = d => MON.indexOf(d) * 1440;
+const clash = (a, aLen, b, bLen) => wrap(b - a, WEEK) < aLen || wrap(a - b, WEEK) < bLen;
+const plain = t => { const [h, m] = t.split(':').map(Number); return `${h % 12 || 12}${m ? `:${String(m).padStart(2, '0')}` : ''} ${h < 12 ? 'AM' : 'PM'}`; };
+/** Bedtime counted from the start of that day: over 1440 is after midnight. */
+const bedAt = x => mins(x.wake) + wrap(mins(x.bed) - mins(x.wake));
+
+/** Each weekday's own times: { Monday: { wake, bed, work: { from, to } | null }, ... }. bed is the end of that day, even when it's the next morning. */
+export function daysOf(state) {
+  const weekly = state.blocks.filter(b => !b.date), out = Object.fromEntries(MON.map(d => [d, { wake: '', bed: '', work: null }]));
+  for (const b of weekly) for (const d of b.days) {
+    if (b.kind === 'work' && !out[d].work) out[d].work = { from: b.from, to: b.to };
+    if (b.kind !== 'sleep' || isNap(b)) continue;
+    const from = base(d) + startOf(b), up = MON[Math.floor(wrap(from + lasts(b), WEEK) / 1440)];
+    out[up].wake = b.to; out[MON[(MON.indexOf(up) + 6) % 7]].bed = b.from;
+  }
+  const usual = (k, or) => { const all = MON.map(d => out[d][k]).filter(Boolean); return all.sort((x, y) => all.filter(z => z === y).length - all.filter(z => z === x).length)[0] || or; };
+  const wake = usual('wake', '07:00'), bed = usual('bed', '23:00');
+  for (const d of MON) { out[d].wake ||= wake; out[d].bed ||= bed; }
+  return out;
+}
+/** Sleep and work as stretches of the week, or an error in plain words. */
+export function checkDays(days) {
+  const sleeps = [], works = [];
+  for (const d of MON) {
+    const x = days?.[d]; if (!x || !isTime(x.wake) || !isTime(x.bed)) throw new Error(`${d}: fill in when you wake up and go to bed.`);
+    if (x.work && (!isTime(x.work.from) || !isTime(x.work.to) || x.work.from === x.work.to)) throw new Error(`${d}: fill in when work starts and ends.`);
+  }
+  for (const d of MON) {
+    const x = days[d], next = after(d), at = bedAt(x), len = 1440 + mins(days[next].wake) - at;
+    if (x.wake === x.bed || len <= 180 || len > 960) throw new Error(`${d} to ${next}: bed at ${plain(x.bed)} and up at ${plain(days[next].wake)} doesn't work out. Check AM and PM.`);
+    sleeps.push({ d, at: base(d) + at, len });
+    if (x.work) works.push({ d, at: base(d) + mins(x.work.from), len: wrap(mins(x.work.to) - mins(x.work.from)) });
+  }
+  for (const w of works) {
+    if (works.some(o => o !== w && clash(w.at, w.len, o.at, o.len))) throw new Error(`${w.d}: this shift runs into another one. Check the times.`);
+    if (sleeps.some(o => clash(w.at, w.len, o.at, o.len))) throw new Error(`${w.d}: you'd be asleep during part of this shift. Check when you go to bed and wake up.`);
+  }
+  return { sleeps, works };
+}
+/** Eating times for one day. Night shifts eat before and during the shift. */
+function eatOn(x) {
+  if (!x.work || mins(x.work.to) >= mins(x.work.from) || wrap(mins(x.work.from) - mins(x.wake)) > 840) return suggestEating(x.wake, wrap(mins(x.bed) - mins(x.wake)) > 1080 ? clock(mins(x.wake) + 960) : x.bed);
+  const w = mins(x.wake), at = mins(x.work.from), gap = wrap(at - w), late = n => clock(Math.min(at + n, 1440 + 210));
+  return gap >= 420 ? { breakfast: clock(w + 30), lunch: clock(Math.round((w + 30 + (gap - 105) / 2) / 15) * 15), dinner: clock(at - 75), snack: late(330) }
+    : { breakfast: clock(w + 20), lunch: clock(w + Math.max(80, gap - 60)), dinner: clock(Math.min(at + 270, 1440 + 90)), snack: late(510) };
+}
+/** a: { goal, kg, days (see daysOf) or bed, wake and work: { days, from, to }, train: 0-5 or trainDays, when: 'morning' | 'after' | 'evening', stretch }.
+ *  Replaces the weekly sleep, work, training and stretching. Days whose times stay the same keep their training and eating times. */
 export function autoPlan(state, a) {
-  if (!isTime(a.bed) || !isTime(a.wake) || a.bed === a.wake) throw new Error('Fill in when you sleep and wake up.');
-  const work = a.work?.days?.length ? a.work : null;
-  if (work && (!isTime(work.from) || !isTime(work.to) || work.from === work.to)) throw new Error('Fill in when work starts and ends.');
-  const wake = mins(a.wake), bed = mins(a.bed), night = wrap(wake - bed), blocks = [{ kind: 'sleep', days: WEEKDAYS, from: a.bed, to: a.wake }];
-  if (work) blocks.push({ kind: 'work', days: work.days, from: work.from, to: work.to });
-  const workLen = work ? wrap(mins(work.to) - mins(work.from)) : 0;
-  const late = work && mins(work.to) < mins(work.from); // a night shift also takes up the next morning
-  // The first time that is free of sleep and work, with a little room around it.
-  const spot = working => {
-    const tries = { morning: [wake + 45], after: [working ? mins(work.to) + 45 : wake + 180], evening: [bed - 240] }[a.when] || [];
-    const all = [...tries, ...(working ? [mins(work.to) + 45, mins(work.from) - 105] : []), wake + 180, wake + 45, bed - 240, bed - 150];
-    const free = t => !hits(t - 15, 90, bed - 40, night + 40) && !((working || late) && hits(t - 15, 90, mins(work.from), workLen));
-    return all.find(free);
+  if (!a.days && (!isTime(a.bed) || !isTime(a.wake) || a.bed === a.wake)) throw new Error('Fill in when you sleep and wake up.');
+  const days = a.days || Object.fromEntries(MON.map(d => [d, { wake: a.wake, bed: a.bed, work: a.work?.days?.includes(d) ? { from: a.work.from, to: a.work.to } : null }]));
+  const { sleeps, works } = checkDays(days), was = daysOf(state), had = state.blocks.some(b => b.kind === 'sleep' && !b.date && !isNap(b));
+  const same = d => had && JSON.stringify([was[d].wake, was[d].bed, was[d].work?.from, was[d].work?.to]) === JSON.stringify([days[d].wake, days[d].bed, days[d].work?.from, days[d].work?.to]);
+  const old = state.blocks.filter(b => !b.date && b.kind !== 'other'), blocks = [];
+  const add = (kind, at, len, title = '') => { // a block starting on day at / 1440 of the week
+    const from = clock(at), to = clock(at + len), day = MON[Math.floor(wrap(kind === 'sleep' && mins(from) < LATE ? at - 1440 : at, WEEK) / 1440)];
+    let b = blocks.find(x => x.kind === kind && x.from === from && x.to === to);
+    if (!b) { const o = old.find(x => x.kind === kind && x.from === from && x.to === to); blocks.push(b = { kind, from, to, title: o?.title || title, id: o?.id, days: [] }); }
+    if (!b.days.includes(day)) b.days.push(day);
   };
-  const train = SPREAD[a.train] || [], on = train.filter(d => work?.days.includes(d)), off = train.filter(d => !on.includes(d)), times = [];
+  for (const s of sleeps) add('sleep', s.at, s.len);
+  const night = w => w.at % 1440 + w.len > 1440, mixed = works.some(night) && !works.every(night);
+  for (const w of works) add('work', w.at, w.len, night(w) ? 'Night shift' : mixed ? 'Day shift' : '');
+  for (const b of old.filter(isNap)) for (const d of b.days) { // naps stay while they still fit
+    const at = base(d) + startOf(b), len = lasts(b), all = [...sleeps, ...works];
+    if (works.some(w => wrap(at - w.at, WEEK) + len <= w.len) || !all.some(o => clash(at, len, o.at, o.len))) add('sleep', at, len, b.title);
+  }
+  // Training: the first time that is free of sleep and work, with a little room around it.
+  const trainDays = dayList(a.trainDays || SPREAD[a.train]), moves = {}, keep = state.routine.about?.when === (a.when || 'after');
+  const open = (at, len, up, bed) => !sleeps.some(s => clash(at - up, len + up + bed, s.at, s.len)) && !works.some(w => clash(at - 15, len + 30, w.at, w.len));
   let noRoom = false;
-  for (const [days, working] of [[on, true], [off, false]]) if (days.length) {
-    const t = spot(working);
-    if (t == null) { noRoom = true; continue; }
-    times.push(t); const same = blocks.find(b => b.kind === 'train' && b.from === clock(t));
-    if (same) same.days = [...same.days, ...days]; else blocks.push({ kind: 'train', days, from: clock(t), to: clock(t + 60) });
+  for (const d of trainDays) {
+    const x = days[d], w = mins(x.wake), end = bedAt(x), ws = x.work && mins(x.work.from), we = x.work && ws + wrap(mins(x.work.to) - ws), o = old.find(b => b.kind === 'train' && b.days.includes(d));
+    const fits = (t, len, up, bed) => t >= 0 && t + len <= 1440 && t >= w && t + len <= end && open(base(d) + t, len, up, bed);
+    const long = [...({ morning: [w + 45], after: [x.work ? we + 45 : w + 180], evening: [end - 240] }[a.when] || []), ...(x.work ? [we + 45, ws - 105] : []), w + 180, w + 45, end - 240, end - 150].find(t => fits(t, 60, 30, 40));
+    const short = [w + 20, ...(x.work ? [ws - 55, we + 20] : [])].find(t => fits(t, 30, 15, 40));
+    const at = o && keep && fits(mins(o.from), lasts(o), 5, 5) ? [mins(o.from), lasts(o), o.title] : a.when === 'morning' && x.work && short != null && !(long < ws) && short < ws ? [short, 30, 'Short workout'] : long != null ? [long, 60] : short != null ? [short, 30, 'Short workout'] : null;
+    if (!at) { noRoom = true; continue; }
+    add('train', base(d) + at[0], at[1], at[2]); moves[d] = at;
   }
-  if (a.stretch) blocks.push({ kind: 'stretch', days: WEEKDAYS, from: clock(bed - 30), to: clock(bed - 20) });
+  if (a.stretch) for (const s of sleeps) {
+    const o = same(s.d) && same(after(s.d)) && old.filter(b => b.kind === 'stretch').flatMap(b => b.days.map(d => ({ at: base(d) + mins(b.from), len: lasts(b) }))).find(b => wrap(s.at - b.at, WEEK) <= 120);
+    const t = o || [30, 20, 15].map(n => ({ at: s.at - n, len: 10 })).find(b => !works.some(w => clash(b.at - 5, 15, w.at, w.len)));
+    if (t && !works.some(w => clash(t.at, t.len, w.at, w.len))) add('stretch', wrap(t.at, WEEK), t.len);
+  }
   // Eating stays out of training: after it when there is time before bed, otherwise before it.
-  const eat = suggestEating(a.wake, a.bed);
-  for (const k of Object.keys(eat)) for (let n = 0; n < 3; n++) {
-    const t = mins(eat[k]), hit = times.find(x => hits(x - 15, 90, t, 1));
-    if (hit == null) break;
-    eat[k] = wrap(bed - (hit + 80)) >= 90 && wrap(bed - (hit + 80)) < 960 ? clock(hit + 80) : clock(hit - 60);
+  const eats = {};
+  for (const d of MON) {
+    const o = old.find(b => b.kind === 'train' && b.days.includes(d)), m = moves[d];
+    if (same(d) && state.routine.set && (o ? m && clock(m[0]) === o.from && m[1] === lasts(o) : !m)) { eats[d] = { ...state.routine.eat, ...state.routine.eatDays?.[d] }; continue; }
+    const eat = eats[d] = eatOn(days[d]), left = t => wrap(mins(days[d].bed) - t);
+    if (m) for (const k of Object.keys(eat)) for (let n = 0; n < 3; n++) {
+      const t = mins(eat[k]); if (!(wrap(t - (m[0] - 10)) < m[1] + 20)) break;
+      const later = m[0] + m[1] + 20; eat[k] = left(later) >= 90 && left(later) < 960 ? clock(later) : clock(m[0] - 60);
+    }
+    for (const k of Object.keys(eat)) while (Object.keys(eat).some(j => j !== k && eat[j] === eat[k])) eat[k] = clock(mins(eat[k]) + 30);
   }
+  const key = d => JSON.stringify(Object.keys(EATS).map(k => eats[d][k])), common = [...MON].sort((x, y) => MON.filter(d => key(d) === key(y)).length - MON.filter(d => key(d) === key(x)).length)[0];
   state.blocks = state.blocks.filter(b => b.date || b.kind === 'other');
   for (const b of blocks) saveBlock(state, b);
-  const kg = Number(a.kg), protein = kg >= 30 && kg <= 250 ? Math.round(kg * (PROTEIN[a.goal] || 1.2) / 5) * 5 : state.routine.goals.protein;
-  delete state.routine.eatDays; setRoutine(state, { eat, goals: { protein } });
+  const kg = Number(a.kg), protein = a.kg !== undefined && kg >= 30 && kg <= 250 && !(kg === state.routine.about?.kg && a.goal === state.routine.about?.goal && state.routine.goals.protein) ? Math.round(kg * (PROTEIN[a.goal] || 1.2) / 5) * 5 : state.routine.goals.protein;
+  const eat = { ...eats[common] }; delete state.routine.eatDays;
+  setRoutine(state, { eat, eatDays: Object.fromEntries(MON.filter(d => key(d) !== key(common)).map(d => [d, eats[d]])), goals: { protein } });
   if (a.portion) { setProfile(state, { portion: a.portion }); resizeMeals(state); }
-  state.routine.about = { goal: a.goal || '', kg: kg > 0 ? kg : null, bed: a.bed, wake: a.wake, lb: !!a.lb, work, train: a.train || 0, when: a.when || 'after', stretch: !!a.stretch };
+  state.routine.about = { goal: a.goal || '', kg: kg > 0 ? kg : null, lb: !!a.lb, train: trainDays.length, trainDays, when: a.when || 'after', stretch: !!a.stretch };
   return noRoom ? 'Your week is planned, but training didn\'t fit on some days. Add it where you like.' : 'Your week is planned.';
 }
 
