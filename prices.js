@@ -8,7 +8,7 @@ const STATCAN = {
 };
 // No average was found for these, so they are plain guesses.
 const GUESS = {
-  'ground turkey': [13, 1000, 'g', 1], 'canned sardines': [2.5, 1, 'can'], 'spinach': [4, 300, 'g'], 'garlic': [1, 10, 'clove'], 'oats': [4, 1000, 'g'], 'bananas': [0.35, 1, ''], 'apples': [0.9, 1, ''], 'peanut butter': [5.5, 930, 'ml'], 'frozen berries': [6, 600, 'g'], 'pitas': [3.5, 6, ''], 'tortillas': [4, 10, ''], 'pickles': [4.5, 15, ''], 'honey': [7, 350, 'ml'], 'olives': [4, 375, 'g'], 'soy sauce': [3.5, 450, 'ml'], 'protein almond milk': [5.5, 1890, 'ml'],
+  'chicken nuggets': [13, 800, 'g'], 'hot sauce': [4, 1, 'bottle'],   'ground turkey': [13, 1000, 'g', 1], 'canned sardines': [2.5, 1, 'can'], 'spinach': [4, 300, 'g'], 'garlic': [1, 10, 'clove'], 'oats': [4, 1000, 'g'], 'bananas': [0.35, 1, ''], 'apples': [0.9, 1, ''], 'peanut butter': [5.5, 930, 'ml'], 'frozen berries': [6, 600, 'g'], 'pitas': [3.5, 6, ''], 'tortillas': [4, 10, ''], 'pickles': [4.5, 15, ''], 'honey': [7, 350, 'ml'], 'olives': [4, 375, 'g'], 'soy sauce': [3.5, 450, 'ml'], 'protein almond milk': [5.5, 1890, 'ml'],
   'salt': [2, 1, 'pack'], 'vinegar': [3, 1, 'bottle'], 'flour': [5, 1, 'pack'], ...Object.fromEntries(['black pepper', 'cinnamon', 'mustard', 'oregano', 'cumin', 'paprika', 'chili powder', 'chili flakes', 'curry powder', 'basil'].map(n => [n, [2.5, 1, 'pack']])),
 };
 export const PRICES = { ...STATCAN, ...GUESS };

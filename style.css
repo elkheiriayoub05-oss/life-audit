@@ -134,3 +134,4 @@ i.food{background:var(--ink)}i.work{background:var(--work)}i.sleep{background:va
 dialog h3+.pick{margin-top:8px}
 .plain{background:none;padding:6px 0;text-align:left;font-weight:400;border-radius:6px}#tray>.quiet+button{margin:4px 0 6px}
 #toast{pointer-events:none}#toast button{pointer-events:auto}
+.link{display:block;text-align:center;padding:12px;border-radius:12px;text-decoration:underline;color:inherit}

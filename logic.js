@@ -91,6 +91,7 @@ const SHELF = [
 function guessShelf(name) {
   const n = norm(name);
   if (/^(cooked|leftover)/.test(n)) return KEEPS;
+  if (/nugget/.test(n)) return null; // bought cooked, kept in the freezer
   if (SHELF[2][0].test(n) || /^(black|ground|chili|chilli|cayenne|white|red) pepper$/.test(n) || /peanut|coconut milk/.test(n)) return null;
   return SHELF.find(([re]) => re.test(n))?.[1] ?? null;
 }
@@ -682,7 +683,7 @@ export function weeklyBudget(profile) {
 
 // ---------- the meals to drag onto a day ----------
 /** Foods that do the same job. The first one at home gets used. */
-const ALIKE = { 'white bean': ['canned bean'], 'canned bean': ['white bean', 'black bean', 'kidney bean'], 'chicken': ['frozen chicken', 'chicken breast', 'chicken thigh'], 'ground beef': ['frozen ground beef'], 'lemon': ['lime'], 'lime': ['lemon'] };
+const ALIKE = { 'chicken nugget': ['cooked chicken nugget', 'frozen chicken nugget'], 'white bean': ['canned bean'], 'canned bean': ['white bean', 'black bean', 'kidney bean'], 'chicken': ['frozen chicken', 'chicken breast', 'chicken thigh'], 'ground beef': ['frozen ground beef'], 'lemon': ['lime'], 'lime': ['lemon'] };
 const usable = (state, name, date) => state.pantry.some(p => norm(p.name) === norm(name) && (!p.expires || p.expires >= date));
 const swapIn = (state, i, date) => { if (usable(state, i.name, date)) return i; const alt = (ALIKE[norm(i.name)] || []).map(n => state.pantry.find(p => norm(p.name) === n && usable(state, p.name, date))).find(Boolean); return alt ? { ...i, name: alt.name.toLowerCase() } : i; };
 /** Every meal they could put on a day: { key, name, slot, nights, mins, steps, ingredients, missing, nice, macros, mine }. missing: what they'd have to buy. nice: seasoning they don't have. */

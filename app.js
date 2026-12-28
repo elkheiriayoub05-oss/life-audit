@@ -68,6 +68,7 @@ const OPS = {
   removeList: a => { L.removeExtras(state, [a.name]); return 'Removed.'; },
   tick: a => L.tick(state, a.key, a.on),
   haveIt: a => { L.stockUp(state, a.key); return 'Moved to the pantry.'; },
+  allArrived: () => { for (const i of L.shoppingList(state).items) L.tick(state, i.key, true); const n = L.stockUp(state); return `${n} ${n === 1 ? 'thing' : 'things'} added to what you have.`; },
   doneShopping: () => { const n = L.stockUp(state); return `${n} ${n === 1 ? 'thing' : 'things'} moved to the pantry.`; },
   planWeek: a => {
     const dinners = L.planWeek(state, a), n = L.planSmall(state, a);
@@ -186,7 +187,7 @@ const DRAW = {
     const { items } = S.list, check = S.list.check.filter(c => !items.some(i => i.extra && L.norm(i.name) === L.norm(c.name))), out = [];
     const on = i => i.ticked;
     if (!items.length) out.push(h('p', { className: 'quiet' }, S.meals.some(m => m.status === 'planned' && m.date >= S.today) ? 'You have everything for the meals you planned.' : 'Nothing to buy yet. Plan some meals and what you\'re missing shows up here.'));
-    if (items.length) out.push(costCard(items));
+    if (items.length) out.push(costCard(items), h('button', { className: 'wide', onclick: orderSheet }, 'Order on DoorDash'));
     out.push(h('ul', {}, [...items].sort((a, b) => on(a) - on(b)).map(i => {
       const why = [i.spoiled ? 'Yours goes off before you need it' : '', i.why.length ? `For ${i.why.join(', ')}` : ''].filter(Boolean).join('. ').replace('For You ran out', 'You ran out');
       return h('li', { className: `row ${on(i) ? 'ticked' : ''}` },
@@ -366,6 +367,13 @@ function keySheet() {
   sheet(h('h2', {}, 'Your AI key'), h('ol', { className: 'guide' }, ['Go to platform.claude.com and make an account. It\'s separate from your normal Claude plan.', 'Under Billing, add $5 of credit and leave auto-reload off, so it stops when the $5 runs out.', 'Under API keys, make a key and copy it.', 'Paste it below.'].map(s => h('li', {}, s))),
     h('form', { onsubmit: e => { e.preventDefault(); const k = input.value.trim(); if (k) use(k); } }, h('label', {}, 'Key', input), h('div', { className: 'btns' }, h('button', { className: 'main' }, 'Turn on the AI'), local.hasKey() && h('button', { type: 'button', onclick: () => use('') }, 'Remove my key'), h('button', { type: 'button', onclick: shut }, 'Close'))),
     h('p', { className: 'quiet' }, `The key stays on this device and only goes to Anthropic. Don't paste it on a phone you share.${local.hasKey() ? ` Used this month: about $${local.spent().toFixed(2)}.` : ''}`));
+}
+function orderSheet() {
+  const left = S.list.items.filter(i => !i.ticked), t = h('textarea', { value: left.map(i => `${i.name}${i.qty == null ? '' : `, ${qty(i)}${i.unit === 'can' && i.qty > 1 ? 's' : ''}`}`).join('\n'), rows: 6, readOnly: true, ariaLabel: 'What to order' }), said = h('p', { className: 'quiet', role: 'status' }, '');
+  const copy = async () => { try { await navigator.clipboard.writeText(t.value); said.textContent = 'Copied.'; } catch { t.select(); said.textContent = 'Press and hold the text to copy it.'; } };
+  sheet(h('h2', {}, 'Order on DoorDash'), h('ol', { className: 'guide' }, ['Copy the list. Already have something on it? Close this and tap Have it first.', 'Open DoorDash, pick a grocery store, and look for the option to paste a list. If you don\'t see it, search the items one by one.', 'Check the cart and pay there. This app never sees your card or places the order.'].map(s => h('li', {}, s))), t,
+    h('button', { className: 'wide main', onclick: copy }, 'Copy the list'), said, h('a', { className: 'wide link', href: 'https://www.doordash.com/', target: '_blank', rel: 'noopener noreferrer' }, 'Open DoorDash'),
+    h('p', { className: 'quiet' }, 'When the order is here:'), h('div', { className: 'btns' }, h('button', { onclick: go('allArrived') }, 'Everything arrived'), h('button', { onclick: shut }, 'Close')));
 }
 function copyList() {
   const text = S.list.items.filter(i => !i.ticked).map(i => `- ${i.name}${i.qty == null ? '' : `, ${qty(i)}`}`).join('\n');
