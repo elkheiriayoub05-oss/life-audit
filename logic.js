@@ -1,8 +1,8 @@
 // All the rules of the app: pantry, shopping list, meal plan. No network, no AI.
 
-import { PLANS, RECIPES, SMALL, TWISTS } from './recipes.js';
+import { MORE, PLANS, RECIPES, SMALL, TWISTS } from './recipes.js';
 import { PRICES } from './prices.js';
-import { plateOf } from './nutrition.js';
+import { plain, plateOf } from './nutrition.js';
 
 const randomUUID = () => crypto.randomUUID();
 
@@ -12,7 +12,7 @@ export const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday',
 export function emptyState() {
   return {
     profile: { plan: '', diet: '', avoid: [], people: 1, budget: '', stores: [], busyDays: [], notes: '', units: '' },
-    pantry: [], extras: [], ticks: {}, meals: [], chat: [], spend: {},
+    pantry: [], extras: [], ticks: {}, meals: [], recipes: [], chat: [], spend: {},
     blocks: [], logs: [], routine: { eat: { breakfast: '08:00', lunch: '12:30', snack: '16:00', dinner: '19:00' }, goals: { kcal: null, protein: null }, set: false },
   };
 }
@@ -263,14 +263,17 @@ const leftoversOf = (state, m) => state.meals.filter(x => x.of === m.id && x.sta
 export const freezeIt = (state, m) => { const c = cookOf(state, m); return !!c && m.date > addDays(c.date, KEEPS); };
 /** Take a meal away: leftovers go with the meal they come from, and it cooks one dinner less for each leftovers meal that goes. */
 function takeOff(state, meal) {
-  const left = leftoversOf(state, meal), cook = cookOf(state, meal), recipe = cook && RECIPES.find(r => r.name === cook.name);
+  const left = leftoversOf(state, meal), cook = cookOf(state, meal), recipe = cook && builtIn(cook.name);
   state.meals = state.meals.filter(m => m !== meal && (!left.includes(m) || meal.status === 'done'));
-  if (cook?.status === 'planned' && recipe) {
+  if (cook?.status === 'planned') {
     const nights = Math.max(1, (cook.nights || 1) - 1);
-    cook.ingredients = scaled(recipe, plates(state) * nights); cook.steps = howTo(recipe, nights);
+    if (recipe) { cook.ingredients = scaled(recipe, plates(state) * nights); cook.steps = howTo(recipe, nights, cook.slot); }
+    else cook.ingredients = shrink(cook.ingredients, nights / (cook.nights || 1));
     if (nights > 1) cook.nights = nights; else delete cook.nights;
   }
 }
+const ALL = [...RECIPES, ...SMALL, ...MORE], builtIn = name => ALL.find(r => r.name === name);
+const shrink = (items, by) => items.map(i => i.qty == null ? i : { ...i, qty: round(i.qty * by) });
 const nextFree = (state, from, slot) => { let d = from; for (let n = 0; n < 60 && (state.meals.some(m => m.date === d && m.slot === slot) || state.profile.busyDays.includes(weekday(d))); n++) d = addDays(d, 1); return d; };
 
 // Words that stand for a whole group of foods. A help, not a guarantee: the screens say "may contain".
@@ -386,16 +389,19 @@ export function skipMeal(state, id, today = todayStr()) {
   return { text, moves };
 }
 
-export function moveMeal(state, id, date, today = todayStr()) {
-  const meal = findMeal(state, id);
+export function moveMeal(state, id, date, today = todayStr(), slot) {
+  const meal = findMeal(state, id), to = SLOTS.includes(slot) ? slot : meal.slot, was = { date: meal.date, slot: meal.slot };
+  if (to === meal.slot && date === meal.date) return '';
+  if (to !== meal.slot && state.meals.some(m => m.status === 'done' && m.date === date && m.slot === to)) throw new Error('You already ate that one.');
   if (!isDate(date) || date < today) throw new Error('Pick today or a later day.');
-  const other = state.meals.find(m => m !== meal && m.status === 'planned' && m.slot === meal.slot && m.date === date);
+  const other = state.meals.find(m => m !== meal && m.status === 'planned' && m.slot === to && m.date === date);
   const cook = cookOf(state, meal);
   if (cook && date <= cook.date) throw new Error(`These are leftovers, so pick a day after ${weekday(cook.date)}, when you cook it.`);
-  if (other) other.date = meal.date < today ? today : meal.date;
-  meal.date = date;
+  if (other) { other.date = was.date < today ? today : was.date; if (other.slot !== was.slot) { other.slot = was.slot; delete other.time; } }
+  meal.date = date; if (meal.slot !== to) { meal.slot = to; delete meal.time; }
   for (const m of state.meals.filter(m => m.of && m.status === 'planned')) { const c = cookOf(state, m); if (c && m.date <= c.date) { m.date = '0000-00-00'; m.date = nextFree(state, addDays(c.date, 1), m.slot); } }
-  return `${meal.name} is now on ${weekday(date)}.` + (other ? ` It swapped with ${other.name}, now on ${weekday(other.date)}.` : '');
+  const on = m => was.slot === to ? weekday(m.date) : `${weekday(m.date)} ${m.slot}`;
+  return `${meal.name} is now on ${on(meal)}.` + (other ? ` It swapped with ${other.name}, now on ${on(other)}.` : '');
 }
 
 export function dropMeal(state, id) {
@@ -449,7 +455,7 @@ function scaled(recipe, people) {
 const plates = state => state.profile.people * (state.profile.portion || 1);
 /** Work out the amounts of planned built-in meals again, after the number of people or the portion changed. */
 export function resizeMeals(state) {
-  for (const m of state.meals) if (m.status === 'planned' && !m.of) { const r = [...RECIPES, ...SMALL].find(x => x.name === m.name); if (r) m.ingredients = scaled(r, plates(state) * (m.nights || 1)); }
+  for (const m of state.meals) if (m.status === 'planned' && !m.of) { const r = builtIn(m.name); if (r) m.ingredients = scaled(r, plates(state) * (m.nights || 1)); }
 }
 /** Recipes that suit the diet and contain nothing they avoid. */
 export function fitting(state, plan = planOf(state.profile)) {
@@ -468,7 +474,7 @@ function choose(state, recipes, date, used, before, after, rand) {
   return recipes.map(r => [score(r), r]).sort((a, b) => b[0] - a[0])[0][1];
 }
 const mainOf = m => m && RECIPES.find(r => r.name === m.name)?.main;
-const howTo = (r, nights = 1) => `About ${r.mins} minutes. ${r.steps}${nights > 1 ? ` Makes ${nights} dinners. Eat one. Pack the rest in ${nights - 1} small ${nights === 2 ? 'container' : 'containers'}, one dinner each, and put ${nights === 2 ? 'it' : 'them'} in the fridge within 2 hours. Keeps ${KEEPS} days. No room or no containers? Use zip bags, laid flat, and stack them.` : ''}`;
+const howTo = (r, nights = 1, slot = 'dinner') => `About ${r.mins} minutes. ${r.steps}${nights > 1 ? ` Makes ${nights} ${slot === 'dinner' ? 'dinners' : 'meals'}. Eat one. Pack the rest in ${nights - 1} small ${nights === 2 ? 'container' : 'containers'}, one ${slot === 'dinner' ? 'dinner' : 'meal'} each, and put ${nights === 2 ? 'it' : 'them'} in the fridge within 2 hours. Keeps ${KEEPS} days. No room or no containers? Use zip bags, laid flat, and stack them.` : ''}`;
 const asMeal = (r, date, people, nights = 1) => ({ name: r.name, date, slot: 'dinner', ingredients: scaled(r, people * nights), steps: howTo(r, nights) });
 /** Name the nth leftovers of a meal and give them their own twist. */
 function dress(left, name, n) {
@@ -479,7 +485,7 @@ function dress(left, name, n) {
 }
 /** Put leftovers of a cooked meal on a day. */
 function addLeftovers(state, cook, date, today) {
-  const [left] = addMeals(state, [{ name: 'Leftovers', date, slot: 'dinner', ingredients: [] }], today);
+  const [left] = addMeals(state, [{ name: 'Leftovers', date, slot: cook.slot, ingredients: [] }], today);
   dress(left, cook.name, (cook.nights || 1) - 1);
   left.of = cook.id; cook.nights = (cook.nights || 1) + 1;
 }
@@ -564,6 +570,8 @@ export function planSmall(state, { startOver = false, today = todayStr(), rand =
   return n;
 }
 function swapSmall(state, meal, rand) {
+  // A cook for several meals takes its leftovers along; leftovers become a fresh meal.
+  if (meal.of || meal.nights) { const { date } = meal; takeOff(state, meal); state.meals.push(meal); meal.date = date; delete meal.of; delete meal.twist; delete meal.nights; }
   const old = [...(meal.swapped || []), meal.name], all = fittingSmall(state, meal.slot).filter(r => r.name !== meal.name), fresh = all.filter(r => !old.includes(r.name));
   const pool = fresh.length ? fresh : all, r = choose(state, pool, meal.date, new Map(), null, null, rand);
   Object.assign(meal, asSmall(r, meal.date, plates(state)), { auto: true, swapped: fresh.length ? old.slice(-12) : [meal.name] });
@@ -571,7 +579,7 @@ function swapSmall(state, meal, rand) {
 }
 /** Rough macros of one plate, or null when something in it isn't known. Leftovers count as what they are left over from. */
 export function macrosOf(state, meal) {
-  const m = cookOf(state, meal) || meal, r = meal.of && m === meal && RECIPES.find(x => meal.name.endsWith(x.name));
+  const m = cookOf(state, meal) || meal, r = meal.of && m === meal && ALL.find(x => meal.name.endsWith(x.name));
   return r ? plateOf(scaled(r, 2 * (state.profile.portion || 1)), 2, { norm, unitInfo }) : plateOf(m.ingredients, state.profile.people * (m.nights || 1), { norm, unitInfo });
 }
 
@@ -579,7 +587,7 @@ export function macrosOf(state, meal) {
 const PRICED = new Map(Object.entries(PRICES).map(([name, [price, size, unit, loose]]) => [norm(name), { price, size, unit, loose }]));
 /** Rough price of an amount. used: only the part a recipe takes; otherwise whole packs, like at the till. */
 function priceOf({ name, qty, unit }, used) {
-  const p = PRICED.get(norm(name));
+  const p = PRICED.get(norm(name)) || PRICED.get(plain(norm(name)));
   if (!p) return null;
   if (qty == null) return used ? 0.15 : p.price;
   const { dim, f } = unitInfo(unit);
@@ -602,4 +610,51 @@ export function servingCost(state, meal) {
 export function weeklyBudget(profile) {
   const n = Number(((profile.budget || '').replace(/,/g, '').match(/\d+(\.\d+)?/) || [])[0]);
   return n > 0 ? Math.round(/month/i.test(profile.budget) ? n * 12 / 52 : n) : null;
+}
+
+// ---------- the meals to drag onto a day ----------
+/** Foods that do the same job. The first one at home gets used. */
+const ALIKE = { 'white bean': ['canned bean'], 'canned bean': ['white bean', 'black bean', 'kidney bean'], 'chicken': ['frozen chicken', 'chicken breast', 'chicken thigh'], 'ground beef': ['frozen ground beef'], 'lemon': ['lime'], 'lime': ['lemon'] };
+const usable = (state, name, date) => state.pantry.some(p => norm(p.name) === norm(name) && (!p.expires || p.expires >= date));
+const swapIn = (state, i, date) => { if (usable(state, i.name, date)) return i; const alt = (ALIKE[norm(i.name)] || []).map(n => state.pantry.find(p => norm(p.name) === n && usable(state, p.name, date))).find(Boolean); return alt ? { ...i, name: alt.name.toLowerCase() } : i; };
+/** Every meal they could put on a day: { key, name, slot, nights, mins, steps, ingredients, missing, nice, macros, mine }. missing: what they'd have to buy. nice: seasoning they don't have. */
+export function mealBook(state, today = todayStr()) {
+  const plan = planOf(state.profile), need = ['vegan', 'vegetarian', 'lowcarb'].includes(plan) && plan, people = state.profile.people;
+  const built = ALL.filter(r => !need || r.diets.includes(need)).map(r => {
+    const nights = r.batch ? 3 : 1, slot = r.slot || 'dinner';
+    return { key: r.name, name: r.name, slot, nights, mins: r.mins, steps: howTo(r, nights, slot).replace(/^About \d+ minutes?\. /, ''), ingredients: scaled(r, plates(state) * nights), basics: r.basics.map(norm).filter(n => n !== 'flour') };
+  }).filter(r => !mealWarnings(state, r).length);
+  const mine = state.recipes.map(r => ({ key: r.id, name: r.name, slot: r.slot, nights: r.nights, steps: r.steps, ingredients: r.ingredients, basics: [], mine: true }));
+  return [...mine, ...built].map(({ basics, ...r }) => {
+    const pantry = structuredClone(state.pantry), ingredients = r.ingredients.map(i => swapIn(state, i, today)), missing = [], nice = [];
+    for (const i of ingredients) { const x = consume(pantry, i, today); if (x.missing !== 0) (basics.includes(norm(i.name)) ? nice : missing).push(i.name); }
+    return { ...r, ingredients, missing, nice, macros: plateOf(ingredients, people * r.nights, { norm, unitInfo }) };
+  });
+}
+/** Save a meal of their own. food: one ingredient per line, for the whole pot. */
+export function saveRecipe(state, { id, name, slot, nights, food, steps }) {
+  const old = id && state.recipes.find(r => r.id === id), clean = str(name, 80), n = Number(nights);
+  if (!clean) throw new Error('Give it a name.');
+  const ingredients = String(food || '').split('\n').filter(t => t.trim()).slice(0, 40).map(t => cleanItem(parseItem(t)));
+  if (!ingredients.length) throw new Error('Add at least one thing that goes in.');
+  const r = { id: old ? old.id : randomUUID(), name: clean, slot: SLOTS.includes(slot) ? slot : 'dinner', nights: n >= 1 && n <= 4 ? Math.round(n) : 1, ingredients, steps: str(steps, 3000) };
+  if (old) Object.assign(old, r); else state.recipes.push(r);
+  return r;
+}
+/** Put a meal from the book on a day. One that makes several meals also fills up to that many of the next 3 days, empty ones first. */
+export function placeRecipe(state, key, date, slot, today = todayStr()) {
+  const r = mealBook(state, today).find(x => x.key === key);
+  if (!r) throw new Error('That meal is not there any more.');
+  if (!isDate(date) || date < today) throw new Error('Pick today or a later day.');
+  const at = SLOTS.includes(slot) ? slot : r.slot, on = d => state.meals.filter(m => m.date === d && m.slot === at);
+  if (on(date).some(m => m.status === 'done')) throw new Error('You already ate that one.');
+  for (const m of on(date)) takeOff(state, m);
+  // Never push out something that is already cooked, or that later meals depend on.
+  const free = d => on(d).every(m => m.status === 'planned' && !m.nights && cookOf(state, m)?.status !== 'done');
+  const days = [1, 2, 3].map(n => addDays(date, n)).filter(free).sort((a, b) => on(a).length - on(b).length || a.localeCompare(b)).slice(0, r.nights - 1).sort();
+  const nights = 1 + days.length, own = r.mine ? null : builtIn(r.name);
+  const ingredients = nights === r.nights ? r.ingredients : own ? scaled(own, plates(state) * nights).map(i => swapIn(state, i, today)) : shrink(r.ingredients, nights / r.nights);
+  const [meal] = addMeals(state, [{ name: r.name, date, slot: at, ingredients, steps: own ? howTo(own, nights, at) : r.steps }], today);
+  for (const d of days) addLeftovers(state, meal, d, today);
+  return `${r.name} is on ${weekday(date)}${days.length ? `, with leftovers on ${days.map(weekday).join(' and ')}` : ''}.`;
 }

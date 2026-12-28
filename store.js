@@ -2,7 +2,7 @@
 // Changes that can't be sent yet (no signal in the store) wait here and go out later.
 import { emptyState } from './logic.js';
 
-const PARTS = ['app', 'pantry', 'extras', 'meals', 'blocks', 'logs'];
+const PARTS = ['app', 'pantry', 'extras', 'meals', 'recipes', 'blocks', 'logs'];
 const WAITING = 'grocery-waiting';
 const sorted = v => Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).filter(k => v[k] !== undefined).sort().map(k => [k, sorted(v[k])])) : v;
 const text = v => JSON.stringify(sorted(v));
@@ -10,7 +10,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
 
 function toDocs(s) {
   const docs = new Map([['app/profile', s.profile], ['app/routine', s.routine], ['app/ticks', { on: Object.keys(s.ticks) }], ['app/chat', { items: s.chat.slice(-60) }], ['app/flags', { welcomed: !!s.welcomed }]]);
-  for (const part of ['pantry', 'extras', 'meals', 'blocks', 'logs']) for (const x of s[part]) docs.set(`${part}/${x.id}`, x);
+  for (const part of ['pantry', 'extras', 'meals', 'recipes', 'blocks', 'logs']) for (const x of s[part]) docs.set(`${part}/${x.id}`, x);
   return docs;
 }
 function toState(docs) {

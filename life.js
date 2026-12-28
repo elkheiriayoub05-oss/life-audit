@@ -1,5 +1,5 @@
 // The calendar: sleep, work, training, stretching and eating times, what got done, and the numbers for the graphs. No screens, no network.
-import { WEEKDAYS, addDays, isDate, macrosOf, resizeMeals, setProfile, weekday } from './logic.js';
+import { WEEKDAYS, addDays, isDate, macrosOf, resizeMeals, setProfile, todayStr, weekday } from './logic.js';
 
 export const KINDS = { sleep: 'Sleep', work: 'Work', train: 'Training', stretch: 'Stretching', other: 'Something else' };
 export const EATS = { breakfast: 'Breakfast', lunch: 'Lunch', snack: 'Snack', dinner: 'Dinner' };
@@ -50,19 +50,27 @@ export function setSlept(state, date, hours) { const n = Number(hours); if (!(n 
 // ---------- one day ----------
 const onDate = (state, date) => { const off = logOf(state, date).off; return state.blocks.filter(b => (b.date ? b.date === date : b.days.includes(weekday(date))) && !off.includes(b.id)); };
 const startOf = b => mins(b.from) + (b.kind === 'sleep' && mins(b.from) < LATE ? 1440 : 0);
+/** A short sleep, like one in a quiet part of a night shift. It counts, but it isn't the night. */
+export const isNap = b => b.kind === 'sleep' && lasts(b) <= 180;
+const napHours = (state, date) => [[date, 0], [addDays(date, -1), -1440]].flatMap(([d, shift]) => onDate(state, d).filter(isNap).filter(b => { const end = startOf(b) + lasts(b) + shift; return end > 0 && end <= 1440; })).reduce((n, b) => n + lasts(b) / 60, 0);
 /** The sleep that ends on this date: { b, date it started, at } */
 function wokeUp(state, date) {
-  for (const night of [date, addDays(date, -1)]) for (const b of onDate(state, night)) if (b.kind === 'sleep') {
+  for (const night of [date, addDays(date, -1)]) for (const b of onDate(state, night)) if (b.kind === 'sleep' && !isNap(b)) {
     const end = startOf(b) + lasts(b), at = night === date ? end : end - 1440;
     if (at > 0 && at <= 1440 && (night === date ? end <= 1440 : end > 1440)) return { b, night, at };
   }
   return null;
 }
-export const plannedSleep = (state, date) => { const w = wokeUp(state, date); return w ? lasts(w.b) / 60 : null; };
+export const plannedSleep = (state, date) => { const w = wokeUp(state, date), nap = napHours(state, date); return w || nap ? (w ? lasts(w.b) / 60 : 0) + nap : null; };
+/** The day someone is still in: after midnight that is yesterday, until 4 or until a night shift ends. */
+export function dayNow(state, now = new Date()) {
+  const today = todayStr(now), before = addDays(today, -1), t = now.getHours() * 60 + now.getMinutes();
+  return t < LATE || onDate(state, before).some(b => b.kind === 'work' && startOf(b) + lasts(b) - 1440 > t) ? before : today;
+}
 /** Everything on a day in order: { type: 'wake' | 'block' | 'meal', at, ... } */
 export function dayItems(state, date) {
   const log = logOf(state, date), out = [], woke = wokeUp(state, date);
-  if (woke) out.push({ type: 'wake', at: woke.at, hours: lasts(woke.b) / 60, slept: log.slept });
+  if (woke) out.push({ type: 'wake', at: woke.at, hours: lasts(woke.b) / 60, nap: napHours(state, date), slept: log.slept });
   for (const b of onDate(state, date)) out.push({ type: 'block', at: startOf(b), block: b, done: log.done.includes(b.id) });
   for (const m of state.meals) if (m.date === date) { const t = mins(eatTime(state, m)); out.push({ type: 'meal', at: t < LATE ? t + 1440 : t, meal: m, macros: macrosOf(state, m) }); }
   return out.sort((a, b) => a.at - b.at || (a.type === 'wake' ? -1 : 0));
@@ -151,7 +159,7 @@ export function autoPlan(state, a) {
 }
 
 // ---------- backup ----------
-const KEEP = ['profile', 'pantry', 'extras', 'ticks', 'meals', 'blocks', 'logs', 'routine'];
+const KEEP = ['profile', 'pantry', 'extras', 'ticks', 'meals', 'recipes', 'blocks', 'logs', 'routine'];
 export const makeBackup = state => JSON.stringify({ app: 'life-audit', v: 1, ...Object.fromEntries(KEEP.map(k => [k, state[k]])) });
 /** Puts a backup into state, keeping only what looks right. */
 export function readBackup(state, text) {
@@ -160,7 +168,8 @@ export function readBackup(state, text) {
   const okId = x => x && typeof x === 'object' && typeof x.id === 'string' && /^[\w-]{1,80}$/.test(x.id), rows = k => (Array.isArray(b[k]) ? b[k] : []).filter(okId), named = x => typeof x.name === 'string' && x.name;
   const next = { pantry: rows('pantry').filter(named), extras: rows('extras').filter(named), meals: rows('meals').filter(m => named(m) && isDate(m.date) && EATS[m.slot] && Array.isArray(m.ingredients) && m.ingredients.every(named) && (!m.time || isTime(m.time))).map(m => ({ ...m, status: m.status === 'done' ? 'done' : 'planned', steps: String(m.steps || '') })),
     logs: rows('logs').filter(l => isDate(l.id)).map(l => ({ id: l.id, done: Array.isArray(l.done) ? l.done.map(String) : [], off: Array.isArray(l.off) ? l.off.map(String) : [], slept: Number.isFinite(l.slept) ? l.slept : null })) };
-  Object.assign(state, next, { blocks: [], ticks: Object.fromEntries(Object.keys(b.ticks || {}).map(k => [k, true])) });
+  const mine = rows('recipes').filter(r => named(r) && Array.isArray(r.ingredients) && r.ingredients.length && r.ingredients.every(named));
+  Object.assign(state, next, { recipes: mine.map(r => ({ id: r.id, name: r.name.slice(0, 80), slot: EATS[r.slot] ? r.slot : 'dinner', nights: [1, 2, 3, 4].includes(r.nights) ? r.nights : 1, ingredients: r.ingredients, steps: String(r.steps || '').slice(0, 3000) })), blocks: [], ticks: Object.fromEntries(Object.keys(b.ticks || {}).map(k => [k, true])) });
   for (const x of rows('blocks')) try { saveBlock(state, x); } catch { /* skip a broken one */ }
   if (b.profile) setProfile(state, b.profile);
   if (b.routine) { delete state.routine.eatDays; setRoutine(state, b.routine); state.routine.set = !!b.routine.set; if (b.routine.about && typeof b.routine.about === 'object') state.routine.about = b.routine.about; }

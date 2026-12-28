@@ -8,9 +8,10 @@ import { TYPICAL_WEEK } from './prices.js';
 import { storeTip } from './storage.js';
 import * as X from './life.js';
 import { lifeScreens } from './life-ui.js';
+import { mealScreen } from './meals-ui.js';
 
 const $ = id => document.getElementById(id);
-const TITLES = { cal: 'Calendar', overview: 'Overview', list: 'Groceries', pantry: 'Groceries', chat: 'Chat', settings: 'You' };
+const TITLES = { cal: 'Calendar', overview: 'Overview', meals: 'Meals', list: 'Groceries', pantry: 'Groceries', chat: 'Chat', settings: 'You' };
 let state = L.emptyState(), S = view(), tab = 'cal', store = null, sample = null, ready = false, step = 0, inWelcome = false;
 const local = window.claude?.local; // the website version, where everything stays on the phone
 let ans = null, lifeOnly = false;
@@ -43,7 +44,7 @@ const near = s => s === S.today ? 'today' : s === plus(S.today, 1) ? 'tomorrow' 
 const qty = i => i.qty == null ? '' : `${i.qty}${i.unit ? ' ' + i.unit : ''}`;
 
 // ---------- changing things ----------
-const SHARED = ['profile', 'pantry', 'extras', 'ticks', 'meals', 'blocks', 'logs', 'routine'];
+const SHARED = ['profile', 'pantry', 'extras', 'ticks', 'meals', 'recipes', 'blocks', 'logs', 'routine'];
 const copyOf = () => structuredClone(Object.fromEntries(SHARED.map(k => [k, state[k]])));
 const avoids = name => L.mealWarnings(state, { name, ingredients: [] }).length > 0;
 const swapMilk = i => L.norm(i.name) === 'milk' && avoids('milk') ? { ...i, name: 'almond milk' } : i;
@@ -66,7 +67,6 @@ const OPS = {
   tick: a => L.tick(state, a.key, a.on),
   haveIt: a => { L.stockUp(state, a.key); return 'Moved to the pantry.'; },
   doneShopping: () => { const n = L.stockUp(state); return `${n} ${n === 1 ? 'thing' : 'things'} moved to the pantry.`; },
-  addMeal: a => { L.addMeals(state, [{ ...a, ingredients: a.ingredients.split('\n').filter(t => t.trim()).map(L.parseItem) }]); return 'Meal added.'; },
   planWeek: a => {
     const dinners = L.planWeek(state, a), n = L.planSmall(state, a);
     return !n ? dinners : dinners.startsWith('Your week') ? `${n} meals added. Your shopping list is ready.` : dinners.replace(' Your shopping list', ` Also ${n} breakfasts, lunches and snacks. Your shopping list`);
@@ -97,6 +97,10 @@ const OPS = {
     for (const m of old) if (a.yes) L.markDone(state, m.id); else L.dropMeal(state, m.id);
     return a.yes ? 'Nice. Their food came out of the pantry.' : 'Cleared.';
   },
+  placeRecipe: a => L.placeRecipe(state, a.key, a.date, a.slot),
+  placeMeal: a => { const m = L.findMeal(state, a.id); delete m.auto; return L.moveMeal(state, a.id, a.date, undefined, a.slot); },
+  saveRecipe: a => { const r = L.saveRecipe(state, a); return a.id ? 'Saved. Meals already on a day stay as they were.' : `${r.name} is in My meals.`; },
+  deleteRecipe: a => { state.recipes = state.recipes.filter(r => r.id !== a.id); return 'Deleted.'; },
   mealSwap: a => L.swapMeal(state, a.id),
   needMore: a => { L.addExtras(state, [a.item]); return `${a.item.name} is on the list.`; },
   mealDone: a => L.markDone(state, a.id),
@@ -171,6 +175,7 @@ const DRAW = {
 
   cal() { life.cal(); },
   overview() { life.overview(); },
+  meals() { meals.draw(); },
 
   list() {
     const { items } = S.list, check = S.list.check.filter(c => !items.some(i => i.extra && L.norm(i.name) === L.norm(c.name))), out = [];
@@ -294,7 +299,9 @@ function welcome() {
   box.scrollTop = top;
 }
 
-const life = lifeScreens({ h, act, wizard: () => wizard(), draw: () => draw(), show: t => show(t), sheet: (...k) => sheet(...k), shut: () => shut(), state: () => state, today: () => S.today, openMeal: (m, it) => openMeal(m, it), newMeal: d => newMeal(d) });
+const life = lifeScreens({ h, act, wizard: () => wizard(), draw: () => draw(), show: t => show(t), sheet: (...k) => sheet(...k), shut: () => shut(), state: () => state, today: () => S.today, openMeal: (m, it) => openMeal(m, it), pickMeal: d => meals.open(d) });
+
+const meals = mealScreen({ h, act, show: t => show(t), sheet: (...k) => sheet(...k), shut: () => shut(), state: () => state, today: () => S.today, openMeal: m => openMeal(m) });
 
 // ---------- pop-ups ----------
 function sheet(...kids) { const d = $('sheet'); d.replaceChildren(...kids.flat().filter(Boolean)); d.showModal(); d.scrollTop = 0; }
@@ -312,14 +319,10 @@ function openMeal(m, it) {
     !done && h('div', { className: 'btns' }, !ahead && h('button', { className: 'main', onclick: go('mealDone', { id: m.id }) }, m.of || m.slot !== 'dinner' ? 'Ate it' : 'Made it'), h('button', { onclick: go('mealSwap', { id: m.id }) }, 'Swap'), m.slot === 'dinner' && h('button', { onclick: go('mealSkip', { id: m.id }) }, 'Not that day'), h('button', { onclick: go('mealDrop', { id: m.id }) }, 'Take off')),
     m.steps && h('p', { className: 'steps' }, m.steps.replace(/, roughly \d+ g protein each/, '')),
     (m.nights || m.of) && h('button', { className: 'wide', onclick: () => { shut(); life.guide(true); } }, 'Show me how to store it'),
-    m.ingredients.length > 0 && [h('h3', { className: 'gap' }, m.nights ? `What goes in, for all ${m.nights} dinners` : 'What goes in'), h('ul', {}, m.ingredients.map(i => h('li', { className: 'row pan' }, h('span', {}, i.name), h('span', { className: 'qty' }, qty(i)))))],
+    m.ingredients.length > 0 && [h('h3', { className: 'gap' }, m.nights ? `What goes in, for all ${m.nights} meals` : 'What goes in'), h('ul', {}, m.ingredients.map(i => h('li', { className: 'row pan' }, h('span', {}, i.name), h('span', { className: 'qty' }, qty(i)))))],
     cost != null && h('p', { className: 'quiet' }, `About $${cost.toFixed(2)} a plate, at average Canadian prices.`),
     done ? h('div', { className: 'btns' }, h('button', { onclick: shut }, 'Close')) : form('mealMove', { id: m.id }, h('div', { className: 'two' }, field('Day', { type: 'date', name: 'date', value: m.date, required: true }), field('Time', { type: 'time', name: 'time', value: X.eatTime(state, m), required: true })), h('label', {}, 'Use this time', h('select', { name: 'every' }, h('option', { value: 'once' }, 'Only this once'), h('option', { value: 'week' }, `Every ${day(m.date)}`))), buttons('Save day and time')));
 }
-const newMeal = on => sheet(h('h2', {}, 'Add a meal'), form('addMeal', {},
-  field('Meal', { name: 'name', required: true }), h('div', { className: 'two' }, field('Day', { type: 'date', name: 'date', value: on, min: S.today, required: true }),
-    h('label', {}, 'When', h('select', { name: 'slot' }, ['dinner', 'lunch', 'breakfast', 'snack'].map(s => h('option', {}, s))))),
-  field('Ingredients, one per line', { name: 'ingredients', rows: 5, placeholder: '500 g chicken\n2 onions' }), field('How to make it (optional)', { name: 'steps', rows: 2 }), buttons('Add')));
 const editPantry = p => sheet(h('h2', {}, 'Edit'), form('editPantry', { id: p.id },
   field('Name', { name: 'name', value: p.name, required: true }), h('div', { className: 'two' }, field('Amount', { name: 'qty', value: p.qty ?? '', inputMode: 'decimal' }), field('Unit', { name: 'unit', value: p.unit })),
   field('Use by', { type: 'date', name: 'expires', value: p.expires || '' }), h('label', { className: 'check' }, h('input', { type: 'checkbox', name: 'staple', checked: p.staple }), 'Always keep some at home'),

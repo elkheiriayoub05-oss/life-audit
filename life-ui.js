@@ -55,7 +55,7 @@ export function lifeScreens(c) {
   }
   function sleepSheet(date, now) {
     const input = h('input', { name: 'hours', type: 'number', min: 0, max: 24, step: 0.25, inputMode: 'decimal', value: now, required: true });
-    sheet(h('h2', {}, 'How long did you sleep?'), h('form', { onsubmit: e => { e.preventDefault(); if (act('slept', { date, hours: input.value })) shut(); } }, h('label', {}, 'Hours', input),
+    sheet(h('h2', {}, 'How long did you sleep?'), h('form', { onsubmit: e => { e.preventDefault(); if (act('slept', { date, hours: input.value })) shut(); } }, h('label', {}, 'Hours, naps too', input),
       h('div', { className: 'pick gap' }, [5, 6, 7, 8, 9].map(n => h('button', { type: 'button', ariaPressed: 'false', onclick: () => { input.value = n; } }, `${n} h`))), foot('Save')));
   }
   const guide = (only) => sheet(h('h2', {}, 'How to store food'), GUIDES.filter(g => !only || g[0] !== GUIDES[0][0]).flatMap(([title, steps], i, all) => [h('h3', { className: 'gap' }, title), h(i === all.length - 1 ? 'ul' : 'ol', { className: 'guide' }, steps.map(s => h('li', {}, s)))]), h('div', { className: 'btns' }, h('button', { className: 'main', onclick: shut }, 'Got it')));
@@ -82,13 +82,26 @@ export function lifeScreens(c) {
   const tick = (on, label, tap) => h('button', { className: 'tick', ariaPressed: String(on), ariaLabel: label, onclick: tap }, svg(CHECK));
   function row(it, date, today) {
     const line = (kind, title, sub, open, mark, extra) => h('li', { className: `ev ${kind}` }, h('time', {}, time(it.at)), h('button', { className: 'what', onclick: open }, h('b', {}, title), [sub].flat().filter(Boolean).map(t => h('small', {}, t))), mark || h('span'), extra);
-    if (it.type === 'wake') return line('sleep', 'Wake up', it.slept != null ? `You slept ${hrs(it.slept)}, planned ${hrs(it.hours)}` : date <= today ? 'Tap to say how long you slept' : `After ${hrs(it.hours)} of sleep`, () => date <= today ? sleepSheet(date, it.slept ?? it.hours) : setup());
-    if (it.type === 'block') { const b = it.block; return line(COLOR[b.kind], b.title || (b.kind === 'sleep' ? 'Go to bed' : X.KINDS[b.kind]), b.kind === 'sleep' ? `${hrs(X.lasts(b) / 60)}, until ${time(X.mins(b.to))}` : `Until ${time(X.mins(b.to))}`, () => blockSheet(b, date), date <= today && ['train', 'stretch', 'other'].includes(b.kind) && tick(it.done, `${b.title || X.KINDS[b.kind]} done`, () => act('blockDone', { date, id: b.id, on: !it.done }))); }
+    if (it.type === 'wake') return line('sleep', 'Wake up', it.slept != null ? `You slept ${hrs(it.slept)}, planned ${hrs(it.hours + it.nap)}` : date <= today ? 'Tap to say how long you slept' : `After ${hrs(it.hours)} of sleep${it.nap ? `, plus ${hrs(it.nap)} at work` : ''}`, () => date <= today ? sleepSheet(date, it.slept ?? it.hours + it.nap) : setup());
+    if (it.type === 'block') { const b = it.block; return line(COLOR[b.kind], b.title || (X.isNap(b) ? 'Nap' : b.kind === 'sleep' ? 'Go to bed' : X.KINDS[b.kind]), b.kind === 'sleep' ? `${hrs(X.lasts(b) / 60)}, until ${time(X.mins(b.to))}` : `Until ${time(X.mins(b.to))}`, () => blockSheet(b, date), date <= today && ['train', 'stretch', 'other'].includes(b.kind) && tick(it.done, `${b.title || X.KINDS[b.kind]} done`, () => act('blockDone', { date, id: b.id, on: !it.done }))); }
     const m = it.meal, done = m.status === 'done', warn = L.mealWarnings(s0, m);
-    return line(`food${done ? ' done' : ''}`, m.name, [it.macros ? `${num(it.macros.kcal)} calories, ${it.macros.protein} g protein` : 'No macros for this one', m.nights ? `Cook today. Makes ${m.nights} dinners` : m.of ? (L.freezeIt(s0, m) ? 'Already cooked. Freeze it until then' : m.twist ? `Already cooked. ${m.twist}` : 'Already cooked, just heat it') : ''], () => c.openMeal(m, it), date <= today && (done ? tick(true, `${m.name} eaten`, () => {}) : tick(false, `I ate ${m.name}`, () => act('mealDone', { id: m.id }))),
+    return line(`food${done ? ' done' : ''}`, m.name, [it.macros ? `${num(it.macros.kcal)} calories, ${it.macros.protein} g protein` : 'No macros for this one', m.nights ? `Cook today. Makes ${m.nights} meals` : m.of ? (L.freezeIt(s0, m) ? 'Already cooked. Freeze it until then' : m.twist ? `Already cooked. ${m.twist}` : 'Already cooked, just heat it') : ''], () => c.openMeal(m, it), date <= today && (done ? tick(true, `${m.name} eaten`, () => {}) : tick(false, `I ate ${m.name}`, () => act('mealDone', { id: m.id }))),
       warn.length > 0 && h('p', { className: 'warn' }, `May contain ${warn.join(', ')}, which you avoid`));
   }
   let s0;
+  /** Today's things to tick off, big enough to hit half asleep. */
+  function check(s, now, today) {
+    const items = X.dayItems(s, now), at = [];
+    for (const it of items) {
+      if (it.type === 'wake') at.push([it.slept != null, it.slept != null ? `Slept ${hrs(it.slept)}` : 'Slept', '', () => sleepSheet(now, it.slept ?? it.hours + it.nap)]);
+      else if (it.type === 'block' && ['train', 'stretch', 'other'].includes(it.block.kind)) at.push([it.done, it.block.title || X.KINDS[it.block.kind], time(it.at), () => act('blockDone', { date: now, id: it.block.id, on: !it.done }, true)]);
+      else if (it.type === 'meal') at.push([it.meal.status === 'done', X.EATS[it.meal.slot], it.meal.name, () => it.meal.status === 'done' ? c.openMeal(it.meal) : act('mealDone', { id: it.meal.id })]);
+    }
+    if (!at.length) return null;
+    const n = at.filter(x => x[0]).length;
+    return h('section', { className: 'check' }, h('div', { className: 'bar' }, h('h2', {}, 'Did you do it?'), h('span', { className: 'quiet', role: 'status' }, n === at.length ? 'All done' : `${n} of ${at.length}`)), now !== today && h('p', { className: 'quiet' }, `Still on ${say(now, { weekday: 'long' })}, since your day isn't over yet.`),
+      h('div', { className: 'checks' }, at.map(([on, name, sub, tap]) => h('button', { ariaPressed: String(on), onclick: tap }, h('span', { className: 'dot' }, svg(CHECK)), h('span', {}, h('b', {}, name), sub && h('small', {}, sub))))));
+  }
   function late(s, today) {
     const past = s.meals.filter(m => m.status === 'planned' && m.date < today), out = [];
     for (const m of past.filter(m => m.slot === 'dinner')) out.push(h('div', { className: 'ask' }, h('h3', {}, m.of ? `Did you eat the ${m.name.toLowerCase()}?` : `Did you make ${m.name}?`), h('p', { className: 'quiet' }, `It was planned for ${L.weekday(m.date)}.`),
@@ -98,19 +111,19 @@ export function lifeScreens(c) {
     return out;
   }
   function cal() {
-    const s = s0 = c.state(), today = c.today();
-    sel ||= today; month ||= sel.slice(0, 7);
+    const s = s0 = c.state(), today = c.today(), now = X.dayNow(s);
+    sel ||= now; month ||= sel.slice(0, 7);
     const items = X.dayItems(s, sel), sum = X.dayMacros(s, sel), out = [];
     if (!s.routine.set) out.push(h('div', { className: 'ask' }, h('h3', {}, 'Set up your days'), h('p', {}, 'Answer a few quick questions and the app plans your sleep, work, training and meals. The eating times you see now are just examples.'), h('div', { className: 'btns' }, h('button', { className: 'main', onclick: wizard }, 'Plan it for me'), h('button', { onclick: setup }, 'I\'ll set my own times'))));
-    if (sel === today) out.push(...late(s, today));
+    if (sel === now) out.push(...late(s, now));
     const gaps = [0, 1, 2, 3, 4, 5, 6].map(n => L.addDays(today, n)).reduce((n, d) => n + Object.keys(X.EATS).filter(k => !s.meals.some(m => m.date === d && m.slot === k) && !(k === 'dinner' && s.profile.busyDays.includes(L.weekday(d)))).length, 0);
     out.push(h('div', { className: 'dayhead' }, h('h2', {}, say(sel, { weekday: 'long', month: 'long', day: 'numeric' }))));
     if (sum.meals) out.push(h('dl', { className: 'macros' }, [['Calories', num(sum.all.kcal)], ['Protein', `${sum.all.protein} g`], ['Carbs', `${sum.all.carbs} g`], ['Fat', `${sum.all.fat} g`]].map(([k, v]) => h('div', {}, h('dd', {}, v), h('dt', {}, k)))));
     if (sum.unknown) out.push(h('p', { className: 'quiet' }, `${sum.unknown} ${sum.unknown === 1 ? 'meal isn\'t' : 'meals aren\'t'} counted, because the macros aren't known.`));
     out.push(items.length ? h('ul', { className: 'agenda' }, items.map(it => row(it, sel, today))) : h('p', { className: 'quiet' }, 'Nothing on this day yet.'));
     if (gaps && sel >= today) out.push(h('button', { className: 'wide main', onclick: () => act('planWeek') }, s.meals.some(m => m.date >= today) ? `Fill the ${gaps} empty ${gaps === 1 ? 'meal' : 'meals'} this week` : 'Fill my week with meals'));
-    out.push(h('div', { className: 'btns' }, h('button', { onclick: () => blockSheet(null, sel) }, 'Add to this day'), sel >= today && h('button', { onclick: () => c.newMeal(sel) }, 'Add a meal'), h('button', { onclick: setup }, 'Edit my times')));
-    $('calbody').replaceChildren(h('div', { className: 'calwrap' }, grid(s, today), h('div', { className: 'dayview' }, ...out.filter(Boolean))));
+    out.push(h('div', { className: 'btns' }, h('button', { onclick: () => blockSheet(null, sel) }, 'Add to this day'), sel >= today && h('button', { onclick: () => c.pickMeal(sel) }, 'Pick meals'), h('button', { onclick: setup }, 'Edit my times')));
+    $('calbody').replaceChildren(...[s.routine.set && check(s, now, today)].filter(Boolean), h('div', { className: 'calwrap' }, grid(s, today), h('div', { className: 'dayview' }, ...out.filter(Boolean))));
   }
 
   // ---------- overview ----------

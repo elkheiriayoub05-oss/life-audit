@@ -17,6 +17,8 @@ const T = {
 const PER_PLATE = { 'olive oil': [0, 0, 7] };
 const FREE = new Set(['salt', 'black pepper', 'chili flake', 'chili powder', 'oregano', 'paprika', 'cumin', 'basil', 'curry powder', 'mustard', 'flour', 'vinegar', 'hot sauce', 'cinnamon']);
 
+/** "frozen chicken" and "chicken breast" count as chicken. */
+export const plain = name => name.replace(/^frozen (?=chicken|ground)/, '').replace(/^chicken (breast|thigh)$/, 'chicken');
 /** { kcal, protein, carbs, fat } for one plate, or null when a food or amount isn't known. */
 export function plateOf(ingredients, plates, { norm, unitInfo }) {
   const sum = [0, 0, 0];
@@ -25,7 +27,7 @@ export function plateOf(ingredients, plates, { norm, unitInfo }) {
     const name = norm(i.name);
     if (FREE.has(name)) continue;
     if (i.qty == null && PER_PLATE[name]) { PER_PLATE[name].forEach((x, n) => { sum[n] += x; }); continue; }
-    const f = T[name], u = unitInfo(i.unit), own = f?.[3]?.[norm(i.unit || '')];
+    const f = T[name] || T[plain(name)], u = unitInfo(i.unit), own = f?.[3]?.[norm(i.unit || '')];
     const grams = i.qty == null || !f ? null : own ? i.qty * own : u.dim === 'g' || u.dim === 'ml' ? i.qty * u.f : f[3]?.[u.dim] ? i.qty * u.f * f[3][u.dim] : null;
     if (grams == null) return null;
     for (let n = 0; n < 3; n++) sum[n] += f[n] * grams / 100 / plates;
