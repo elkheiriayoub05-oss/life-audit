@@ -76,8 +76,11 @@ const OPS = {
     return !n ? dinners : dinners.startsWith('Your week') ? `${n} meals added. Your shopping list is ready.` : dinners.replace(' Your shopping list', ` Also ${n} other meals. Your shopping list`);
   },
   setPrep: a => {
-    L.setProfile(state, { prep: a.prep }); if (!state.profile.prep) return 'Saved. Nothing is made ahead now.';
+    L.setProfile(state, { prep: a.prep, dry: a.dry }); const off = a.dry ? L.dropRunny(state) : [];
+    if (off.length && !state.profile.prep) return `${off.join('. ')}.`;
+    if (!state.profile.prep) return 'Saved. Nothing is made ahead now.';
     const list = L.planPrep(state, { replace: true }), days = [...new Set(list.map(x => x.cookOn))].sort().map(L.weekday);
+    if (off.length) return `Saved. ${off.join('. ')}.`;
     return list.length ? `Saved. You cook on ${days.join(' and ')}, and it's on your calendar.` : 'Saved. The planner follows this from now on.';
   },
   cookAhead: a => L.cookAhead(state, a.id, a.on),

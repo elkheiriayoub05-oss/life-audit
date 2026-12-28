@@ -44,7 +44,7 @@ export function mealScreen(c) {
   // ---------- the meals below ----------
   const facts = r => [r.mins && `${r.mins} min`, r.macros && `${r.macros.protein} g protein`].filter(Boolean).join(', ');
   function card(r) {
-    const b = h('button', { className: 'card', onclick: () => open(r) }, h('span', { className: 'grip', ariaHidden: 'true' }), h('b', {}, r.name), h('small', {}, facts(r)), r.nights > 1 && h('small', { className: 'tag' }, `Makes ${r.nights} meals`), r.missing.length > 0 && h('small', { className: 'need' }, `Buy ${r.missing.join(', ')}`));
+    const b = h('button', { className: 'card', onclick: () => open(r) }, h('span', { className: 'grip', ariaHidden: 'true' }), h('b', {}, r.name), h('small', {}, facts(r)), r.nights > 1 && h('small', { className: 'tag' }, `Makes ${r.nights} meals`), c.state().profile.dry && r.nights > 1 && L.runny(r) && h('small', { className: 'need' }, 'Runny, needs a tight lid'), r.missing.length > 0 && h('small', { className: 'need' }, `Buy ${r.missing.join(', ')}`));
     grab(b, () => ({ key: r.key, name: r.name, slot: r.slot }));
     return b;
   }
@@ -83,8 +83,9 @@ export function mealScreen(c) {
     if (Date.now() - ended < 400) return;
     const now = c.state().profile.prep || {}, on = Object.fromEntries(DAYS.map(d => [d, new Set(now[d])]));
     const row = d => h('div', { className: 'preprow', role: 'group', ariaLabel: d }, h('b', {}, d.slice(0, 3)), SLOTS.map(s => { const b = h('button', { type: 'button', ariaPressed: String(on[d].has(s)), ariaLabel: `${d} ${X.EATS[s]}`, onclick: () => { on[d].has(s) ? on[d].delete(s) : on[d].add(s); b.ariaPressed = String(on[d].has(s)); } }, X.EATS[s] === 'Breakfast' ? 'Bfast' : X.EATS[s]); return b; }));
-    sheet(h('h2', {}, 'What do you meal prep?'), h('p', { className: 'quiet' }, 'Tap the meals you want made ahead. Days in a row share one cook, on a day you have time.'), h('div', { className: 'prepgrid' }, DAYS.map(row)),
-      h('div', { className: 'btns' }, h('button', { className: 'main', onclick: () => { if (act('setPrep', { prep: Object.fromEntries(DAYS.map(d => [d, [...on[d]]])) })) shut(); } }, 'Save'), h('button', { onclick: shut }, 'Close')));
+    const dry = h('input', { type: 'checkbox', checked: !!c.state().profile.dry });
+    sheet(h('h2', {}, 'What do you meal prep?'), h('p', { className: 'quiet' }, 'Tap the meals you want made ahead. Days in a row share one cook, on a day you have time.'), h('div', { className: 'prepgrid' }, DAYS.map(row)), h('label', { className: 'check' }, dry, 'My containers leak, so no soups or stews'),
+      h('div', { className: 'btns' }, h('button', { className: 'main', onclick: () => { if (act('setPrep', { prep: Object.fromEntries(DAYS.map(d => [d, [...on[d]]])), dry: dry.checked })) shut(); } }, 'Save'), h('button', { onclick: shut }, 'Close')));
   }
   /** Skip some meals, or all of them, on the open day. */
   function fasting(dropped) {

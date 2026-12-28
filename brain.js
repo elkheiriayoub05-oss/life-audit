@@ -20,6 +20,7 @@ How to work:
 - "chicken nuggets" are bought already cooked and kept in the freezer; once heated for meal prep they are "cooked chicken nuggets" and keep 3 days.
 - They are happy to buy food for a plan; anything missing goes on the shopping list by itself. You can't place orders: the Order on DoorDash button on the shopping list copies the list for them.
 - "prep" in About them says which meals on which weekdays they want made ahead. Keep to it when planning: one cook covers those days, made on a day with time, at most 3 days before. Change it with update_about_me. When they say they cooked something planned ahead, use mark_meal with "cooked".
+- "dry": true in About them means their containers leak: no soups, stews, chili or saucy meal prep. Turn it on or off with update_about_me.
 - Sometimes they fast. Use fasting for the meals they skip; don't plan food there, and don't push them to eat. A meal called "Nothing" is a fast.
 - If they ticked something by mistake, use mark_meal with "not_made". "I'm out of" or "it's gone" means remove_from_pantry.
 - They talk casually and often say several things at once. Do all of them.
@@ -128,10 +129,11 @@ export const TOOLS = [
         budget: { type: 'string', description: 'For example "$90 a week"' }, stores: strings,
         busyDays: { ...strings, description: 'Weekdays with no time to cook, in English' },
         prep: { type: 'object', description: 'Meals made ahead per weekday, replaces the whole rule: {"Tuesday":["breakfast","lunch"]}' },
+        dry: { type: 'boolean', description: 'true when their containers leak, so no soups, stews or runny meal prep' },
         units: { type: 'string', enum: ['metric', 'us'] }, notes: { type: 'string', description: 'Tastes, kitchen equipment, cooking time' },
       },
     },
-    run: (s, i) => { L.setProfile(s, i); return 'Saved.'; },
+    run: (s, i, today) => { L.setProfile(s, i); const now = i.dry === true ? L.dropRunny(s, today) : []; return `Saved.${now.length ? ` ${now.join('. ')}.` : ''}`; },
   },
 ];
 

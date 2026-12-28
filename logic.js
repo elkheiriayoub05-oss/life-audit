@@ -526,6 +526,7 @@ export function setProfile(state, p) {
     const prep = Object.fromEntries(WEEKDAYS.map(d => [d, SLOTS.filter(x => Array.isArray(p.prep[d]) && p.prep[d].includes(x))]).filter(([, x]) => x.length));
     if (Object.keys(prep).length) now.prep = prep; else delete now.prep;
   }
+  if (typeof p.dry === 'boolean') { if (p.dry) now.dry = true; else delete now.dry; }
   if (PLANS[p.plan]) now.plan = p.plan;
   if ([1, 1.25, 1.5].includes(Number(p.portion))) now.portion = Number(p.portion);
   if (['metric', 'us'].includes(p.units)) now.units = p.units;
@@ -563,9 +564,20 @@ const plates = state => state.profile.people * (state.profile.portion || 1);
 export function resizeMeals(state) {
   for (const m of state.meals) if (m.status === 'planned' && !m.of && !m.cooked) { const r = builtIn(m.name); if (r) m.ingredients = scaled(r, plates(state) * (m.nights || 1)); }
 }
+/** Runny once it's in a box: soups, stews and anything swimming in sauce. */
+const RUNNY = /\b(soup|stew|chili|bolognese|meatballs|curry)\b|spinach pot|^Creamy/i;
+export const runny = r => RUNNY.test(r.name.replace(/^Leftovers: /, ''));
+/** With containers that leak, leave the runny meal preps out, as long as something else is left. */
+const boxable = (state, list) => { if (!state.profile.dry) return list; const ok = list.filter(r => !r.batch || !runny(r)); return ok.some(r => r.batch) || !list.some(r => r.batch) ? ok : list; };
+/** They only want dry meal prep from now on: swap what was planned but not cooked yet. */
+export function dropRunny(state, today = todayStr(), rand = Math.random) {
+  const wet = state.meals.filter(m => m.nights && m.date >= today && m.status === 'planned' && !m.cooked && runny(m) && builtIn(m.name)), names = [];
+  for (const m of wet) if (m.slot === 'dinner') { const was = m.name; swapMeal(state, m.id, { today, rand }); names.push(`${was} is now ${m.name}`); } else { state.meals = state.meals.filter(x => x !== m && x.of !== m.id); names.push(`${m.name} is off`); }
+  return names;
+}
 /** Recipes that suit the diet and contain nothing they avoid. */
 export function fitting(state, plan = planOf(state.profile)) {
-  return RECIPES.filter(r => r.diets.includes(plan) && !mealWarnings(state, { name: r.name, ingredients: [...r.items.map(parseItem), ...r.basics.map(name => ({ name }))] }).length);
+  return boxable(state, RECIPES.filter(r => r.diets.includes(plan) && !mealWarnings(state, { name: r.name, ingredients: [...r.items.map(parseItem), ...r.basics.map(name => ({ name }))] }).length));
 }
 
 function choose(state, recipes, date, used, before, after, rand) {
@@ -640,7 +652,7 @@ export function planPrep(state, { startOver = false, replace = false, today = to
   for (const m of state.meals) if (m.date >= addDays(today, -4)) used.set(m.name, 1);
   for (const slot of SLOTS) {
     const fits = r => r.batch && (r.slot || 'dinner') === slot || slot === 'lunch' && r.batch && !r.slot || slot === 'lunch' && r.batch && r.slot === 'dinner';
-    const pool = ALL.filter(r => fits(r) && (!need || r.diets.includes(need)) && !mealWarnings(state, { name: r.name, ingredients: [...r.items.map(parseItem), ...r.basics.map(name => ({ name }))] }).length);
+    const pool = boxable(state, ALL.filter(r => fits(r) && (!need || r.diets.includes(need)) && !mealWarnings(state, { name: r.name, ingredients: [...r.items.map(parseItem), ...r.basics.map(name => ({ name }))] }).length));
     if (!pool.length) continue;
     const on = d => state.meals.filter(m => m.date === d && m.slot === slot), free = d => rules[weekday(d)]?.includes(slot) && on(d).every(m => replace && m.auto && m.status === 'planned' && !m.nights && !m.of && !m.out && !m.fast);
     for (let i = 0; i < 7; i++) {
