@@ -26,7 +26,9 @@ export const removeBlock = (state, id) => { state.blocks = state.blocks.filter(b
 /** When a meal is eaten: its own time, else that weekday's, else the usual one. */
 export const eatTime = (state, m) => m.time || state.routine.eatDays?.[weekday(m.date)]?.[m.slot] || state.routine.eat[m.slot];
 /** eatDays: { Friday: { lunch: '17:00' } } for weekdays that run differently. */
-export function setRoutine(state, { eat, goals, eatDays } = {}) {
+export function setRoutine(state, { eat, goals, eatDays, prepAt } = {}) {
+  // { Monday: '18:00' } when they start meal prep that weekday; anything else lets the app pick again.
+  for (const [d, t] of Object.entries(prepAt || {})) if (WEEKDAYS.includes(d)) { if (isTime(t)) (state.routine.prepAt ||= {})[d] = t; else if (state.routine.prepAt) delete state.routine.prepAt[d]; }
   for (const [d, times] of Object.entries(eatDays || {})) if (WEEKDAYS.includes(d)) for (const k of Object.keys(EATS)) if (isTime(times?.[k])) ((state.routine.eatDays ||= {})[d] ||= {})[k] = times[k];
   for (const k of Object.keys(EATS)) if (isTime(eat?.[k])) state.routine.eat[k] = eat[k];
   for (const [k, max] of [['kcal', 10000], ['protein', 500]]) if (goals && goals[k] !== undefined) { const n = Math.round(Number(goals[k])); state.routine.goals[k] = n > 0 && n <= max ? n : null; }
@@ -67,14 +69,30 @@ export function dayNow(state, now = new Date()) {
   const today = todayStr(now), before = addDays(today, -1), t = now.getHours() * 60 + now.getMinutes();
   return t < LATE || onDate(state, before).some(b => b.kind === 'work' && startOf(b) + lasts(b) - 1440 > t) ? before : today;
 }
+/** The cooking session of a day, or null: { at, mins, cooks }. Its time is the one they chose, else a free spot that day. */
+export function prepOf(state, date) {
+  const cooks = state.meals.filter(m => m.cookOn ? m.cookOn === date : m.date === date && m.nights > 1); if (!cooks.length) return null;
+  // Things cook side by side, so the longest one counts in full and the others partly, plus packing.
+  const each = [...new Map(cooks.map(m => [m.name, Number(/^About (\d+) minute/.exec(m.steps || '')?.[1]) || 20])).values()].sort((a, b) => b - a);
+  const long = Math.ceil((each[0] + each.slice(1).reduce((n, x) => n + x, 0) * 0.4 + 10) / 15) * 15, own = state.routine.prepAt?.[weekday(date)];
+  const at = n => n < LATE ? n + 1440 : n, meal = slot => at(mins(eatTime(state, { date, slot })));
+  if (own) return { at: at(mins(own)), mins: long, cooks };
+  const taken = onDate(state, date).map(b => [startOf(b), startOf(b) + lasts(b)]), woke = wokeUp(state, date)?.at ?? 480;
+  const early = onDate(state, addDays(date, -1)).map(b => [startOf(b) - 1440, startOf(b) + lasts(b) - 1440]), busy = [...taken, ...early], free = n => n >= woke && busy.every(([a, b]) => n + long <= a || n >= b);
+  const today = cooks.filter(m => m.date === date).map(m => at(mins(eatTime(state, m)))), end = today.length ? Math.min(...today) : null, first = end == null ? meal('dinner') + 45 : end - long;
+  for (let n = first; n >= woke; n -= 15) if (free(n)) return { at: n, mins: long, cooks };
+  for (let n = first; n + long <= 1440; n += 15) if (free(n)) return { at: n, mins: long, cooks };
+  return { at: first, mins: long, cooks };
+}
 /** Everything on a day in order: { type: 'wake' | 'block' | 'meal', at, ... } */
 export function dayItems(state, date) {
   const log = logOf(state, date), out = [], woke = wokeUp(state, date);
   if (woke) out.push({ type: 'wake', at: woke.at, hours: lasts(woke.b) / 60, nap: napHours(state, date), slept: log.slept });
   for (const b of onDate(state, date)) out.push({ type: 'block', at: startOf(b), block: b, done: log.done.includes(b.id) });
-  for (const m of state.meals) if (m.cookOn === date) out.push({ type: 'prep', at: mins(state.routine.eatDays?.[weekday(date)]?.dinner || state.routine.eat.dinner) + 45, meal: m, done: !!m.cooked || m.status === 'done', days: state.meals.filter(x => x === m || x.of === m.id).map(x => x.date).sort() });
+  const prep = prepOf(state, date); if (prep) out.push({ type: 'session', ...prep });
+  for (const m of state.meals) if (m.cookOn === date) out.push({ type: 'prep', at: prep.at, meal: m, done: !!m.cooked || m.status === 'done', days: state.meals.filter(x => x === m || x.of === m.id).map(x => x.date).sort() });
   for (const m of state.meals) if (m.date === date) { const t = mins(eatTime(state, m)); out.push({ type: 'meal', at: t < LATE ? t + 1440 : t, meal: m, macros: macrosOf(state, m) }); }
-  return out.sort((a, b) => a.at - b.at || (a.type === 'wake' ? -1 : 0));
+  const first = { wake: 0, session: 1, prep: 2 }; return out.sort((a, b) => a.at - b.at || (first[a.type] ?? 3) - (first[b.type] ?? 3));
 }
 /** Coloured pieces of one calendar day from 0 to 1440 minutes: { kind, from, to } */
 export function pieces(state, date) {
@@ -239,5 +257,5 @@ export function readBackup(state, text) {
   Object.assign(state, next, { recipes: mine.map(r => ({ id: r.id, name: r.name.slice(0, 80), slot: EATS[r.slot] ? r.slot : 'dinner', nights: [1, 2, 3, 4].includes(r.nights) ? r.nights : 1, ingredients: r.ingredients, steps: String(r.steps || '').slice(0, 3000) })), blocks: [], ticks: Object.fromEntries(Object.keys(b.ticks || {}).map(k => [k, true])) });
   for (const x of rows('blocks')) try { saveBlock(state, x); } catch { /* skip a broken one */ }
   if (b.profile) setProfile(state, b.profile);
-  if (b.routine) { delete state.routine.eatDays; setRoutine(state, b.routine); state.routine.set = !!b.routine.set; if (b.routine.about && typeof b.routine.about === 'object') state.routine.about = b.routine.about; }
+  if (b.routine) { delete state.routine.eatDays; delete state.routine.prepAt; setRoutine(state, b.routine); state.routine.set = !!b.routine.set; if (b.routine.about && typeof b.routine.about === 'object') state.routine.about = b.routine.about; }
 }

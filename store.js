@@ -16,7 +16,7 @@ function toDocs(s) {
 function toState(docs) {
   const s = emptyState();
   Object.assign(s.profile, docs.get('app/profile'));
-  const r = docs.get('app/routine'); if (r) s.routine = { eat: { ...s.routine.eat, ...r.eat }, goals: { ...s.routine.goals, ...r.goals }, set: !!r.set, ...(r.about && { about: r.about }), ...(r.eatDays && { eatDays: r.eatDays }) };
+  const r = docs.get('app/routine'); if (r) s.routine = { eat: { ...s.routine.eat, ...r.eat }, goals: { ...s.routine.goals, ...r.goals }, set: !!r.set, ...(r.about && { about: r.about }), ...(r.eatDays && { eatDays: r.eatDays }), ...(r.prepAt && { prepAt: r.prepAt }) };
   s.ticks = Object.fromEntries((docs.get('app/ticks')?.on || []).map(k => [k, true]));
   s.chat = [...(docs.get('app/chat')?.items || [])];
   s.welcomed = !!docs.get('app/flags')?.welcomed;

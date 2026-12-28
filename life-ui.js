@@ -68,6 +68,13 @@ export function lifeScreens(c) {
       foot(isNew ? 'Add' : 'Save', !isNew && !b.date && h('button', { type: 'button', onclick: () => { shut(); act('skipBlock', { id: b.id, date }); } }, 'Skip this day only'), !isNew && h('button', { type: 'button', onclick: () => { shut(); act('removeBlock', { id: b.id }); } }, b.date ? 'Delete' : 'Delete every week')));
     sheet(h('h2', {}, isNew ? 'Add to your calendar' : b.title || X.KINDS[b.kind]), f);
   }
+  const long = n => n < 60 ? `${n} min` : `${Math.floor(n / 60)} h${n % 60 ? ` ${n % 60} min` : ''}`;
+  /** What gets cooked in one go, and when. */
+  function prepSheet(it, date) {
+    const day = L.weekday(date), input = h('input', { type: 'time', value: X.clock(it.at), required: true });
+    sheet(h('h2', {}, `Meal prep on ${day}`), h('p', { className: 'quiet' }, `About ${long(it.mins)}, with things cooking side by side.`), h('ul', {}, [...new Map(it.cooks.map(m => [m.name, m])).values()].map(m => h('li', { className: 'row pan' }, h('span', {}, m.name)))),
+      h('form', { onsubmit: e => { e.preventDefault(); if (act('prepTime', { day, time: input.value })) shut(); } }, h('label', {}, `Start at, every ${day}`, input), foot('Save', c.state().routine.prepAt?.[day] && h('button', { type: 'button', onclick: () => { shut(); act('prepTime', { day, time: null }); } }, 'Pick it for me'))));
+  }
   function sleepSheet(date, now) {
     const input = h('input', { name: 'hours', type: 'number', min: 0, max: 24, step: 0.25, inputMode: 'decimal', value: now, required: true });
     sheet(h('h2', {}, 'How long did you sleep?'), h('form', { onsubmit: e => { e.preventDefault(); if (act('slept', { date, hours: input.value })) shut(); } }, h('label', {}, 'Hours, naps too', input),
@@ -100,6 +107,7 @@ export function lifeScreens(c) {
     if (it.type === 'wake') return line('sleep', 'Wake up', it.slept != null ? `You slept ${hrs(it.slept)}, planned ${hrs(it.hours + it.nap)}` : date <= today ? 'Tap to say how long you slept' : `After ${hrs(it.hours)} of sleep${it.nap ? `, plus ${hrs(it.nap)} at work` : ''}`, () => date <= today ? sleepSheet(date, it.slept ?? it.hours + it.nap) : setup());
     if (it.type === 'block') { const b = it.block; return line(COLOR[b.kind], b.title || (X.isNap(b) ? 'Nap' : b.kind === 'sleep' ? 'Go to bed' : X.KINDS[b.kind]), b.kind === 'sleep' ? `${hrs(X.lasts(b) / 60)}, until ${time(X.mins(b.to))}` : `Until ${time(X.mins(b.to))}`, () => blockSheet(b, date), date <= today && ['train', 'stretch', 'other'].includes(b.kind) && tick(it.done, `${b.title || X.KINDS[b.kind]} done`, () => act('blockDone', { date, id: b.id, on: !it.done }))); }
     const list = days => days.map(d => L.weekday(d)).join(' and ').replace(/ and (?=.* and )/g, ', ');
+    if (it.type === 'session') return line('food', 'Meal prep', [`About ${long(it.mins)}, until ${time(it.at + it.mins)}`, [...new Set(it.cooks.map(m => m.name))].join(', ')], () => prepSheet(it, date));
     if (it.type === 'prep') return line(`food${it.done ? ' done' : ''}`, `Cook ${it.meal.name}`, `Meal prep: ${it.meal.slot} for ${list(it.days)}`, () => c.openMeal(it.meal, it), date <= today && it.meal.status !== 'done' && tick(it.done, `${it.meal.name} cooked`, () => act('cookAhead', { id: it.meal.id, on: !it.done })));
     if (it.meal.fast) return line('food', 'Nothing', `Skipping ${it.meal.slot}`, () => c.openMeal(it.meal, it));
     const m = it.meal, done = m.status === 'done', warn = L.mealWarnings(s0, m);
@@ -109,16 +117,16 @@ export function lifeScreens(c) {
   let s0;
   /** Today's things to tick off, big enough to hit half asleep. */
   function check(s, now, today) {
-    const items = X.dayItems(s, now), at = [];
+    const items = X.dayItems(s, now), at = [], session = items.find(i => i.type === 'session');
     for (const it of items) {
       if (it.type === 'wake') at.push([it.slept != null, it.slept != null ? `Slept ${hrs(it.slept)}` : 'Slept', '', () => sleepSheet(now, it.slept ?? it.hours + it.nap)]);
       else if (it.type === 'block' && ['train', 'stretch', 'other'].includes(it.block.kind)) at.push([it.done, it.block.title || X.KINDS[it.block.kind], time(it.at), () => act('blockDone', { date: now, id: it.block.id, on: !it.done }, true)]);
-      else if (it.type === 'prep') { if (it.meal.status !== 'done') at.push([it.done, 'Meal prep', it.meal.name, () => act('cookAhead', { id: it.meal.id, on: !it.done })]); }
+      else if (it.type === 'prep') { if (it.meal.status !== 'done') at.push([it.done, `Prep ${it.meal.slot}`, it.meal.name, () => act('cookAhead', { id: it.meal.id, on: !it.done })]); }
       else if (it.type === 'meal' && !it.meal.fast) at.push([it.meal.status === 'done', X.EATS[it.meal.slot], it.meal.name, () => act(it.meal.status === 'done' ? 'mealUndo' : 'mealDone', { id: it.meal.id })]);
     }
     if (!at.length) return null;
     const n = at.filter(x => x[0]).length;
-    return h('section', { className: 'check' }, h('div', { className: 'bar' }, h('h2', {}, 'Did you do it?'), h('span', { className: 'quiet', role: 'status' }, n === at.length ? 'All done' : `${n} of ${at.length}`)), now !== today && h('p', { className: 'quiet' }, `Still on ${say(now, { weekday: 'long' })}, since your day isn't over yet.`),
+    return h('section', { className: 'check' }, h('div', { className: 'bar' }, h('h2', {}, 'Did you do it?'), h('span', { className: 'quiet', role: 'status' }, n === at.length ? 'All done' : `${n} of ${at.length}`)), session && session.cooks.some(m => !m.cooked && m.status !== 'done') && h('p', { className: 'quiet' }, `Meal prep at ${time(session.at)}, about ${long(session.mins)}.`), now !== today && h('p', { className: 'quiet' }, `Still on ${say(now, { weekday: 'long' })}, since your day isn't over yet.`),
       h('div', { className: 'checks' }, at.map(([on, name, sub, tap]) => h('button', { ariaPressed: String(on), onclick: tap }, h('span', { className: 'dot' }, svg(CHECK)), h('span', {}, h('b', {}, name), sub && h('small', {}, sub))))));
   }
   function late(s, today) {

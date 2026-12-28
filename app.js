@@ -85,6 +85,7 @@ const OPS = {
   },
   cookAhead: a => L.cookAhead(state, a.id, a.on),
   setup: a => { X.setRoutine(state, a); return 'Saved.'; },
+  prepTime: a => { X.setRoutine(state, { prepAt: { [a.day]: a.time } }); return a.time ? `Meal prep on ${a.day}s is set.` : 'The app picks the time again.'; },
   setDays: a => {
     const old = state.routine.about, of = kind => state.blocks.filter(b => b.kind === kind && !b.date).flatMap(b => b.days);
     X.autoPlan(state, { goal: 'fit', when: 'after', ...old, days: a.days, trainDays: of('train'), stretch: of('stretch').length > 0 }); return 'Your days are saved.';
