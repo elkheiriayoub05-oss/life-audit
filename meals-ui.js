@@ -51,8 +51,8 @@ export function mealScreen(c) {
   function tray() {
     const all = L.mealBook(c.state(), c.today()), can = all.filter(r => !r.missing.length), pool = shopping ? all : can;
     const groups = [['mine', 'My meals', r => r.mine], ['prep', 'Meal prep', r => !r.mine && r.nights > 1], ...[['breakfast', 'Breakfast'], ['lunch', 'Lunch'], ['snack', 'Snacks'], ['dinner', 'Dinner']].map(([k, n]) => [k, n, r => !r.mine && r.nights === 1 && r.slot === k])];
-    const out = [h('div', { className: 'bar' }, h('h2', {}, shopping ? 'All meals' : 'You can make now'), h('div', {}, h('button', { className: 'small main', onclick: () => edit() }, 'Make my own')))];
-    out.push(h('p', { className: 'quiet' }, 'Drag a meal up to a day. On a phone, hold it for a moment first. Or just tap it.'));
+    const out = [h('div', { className: 'bar' }, h('h2', {}, shopping ? 'All meals' : 'You can make now'), h('div', {}, h('button', { className: 'small main', onclick: () => edit() }, 'Make my own')))], outBtn = h('button', { onclick: eatOut }, 'I\'m eating out');
+    out.push(h('p', { className: 'quiet' }, 'Hold a meal and drag it to a day, or tap it.'), outBtn);
     out.push(h('div', { className: 'filters', role: 'group', ariaLabel: 'Show' }, [['all', 'All'], ...groups].map(([k, n]) => h('button', { ariaPressed: String(k === filter), onclick: () => { filter = k; tray(); } }, n))));
     let shown = 0;
     for (const [k, n, test] of groups) {
@@ -76,6 +76,16 @@ export function mealScreen(c) {
       r.missing.length > 0 && h('p', { className: 'warn' }, `You'd need to buy ${r.missing.join(', ')}.`), r.nice.length > 0 && h('p', { className: 'quiet' }, `Better with ${r.nice.join(', ')}, but fine without.`),
       r.steps && h('p', { className: 'steps' }, r.steps), h('h3', {}, 'What goes in'), h('ul', {}, r.ingredients.map(i => h('li', { className: 'row pan' }, h('span', {}, i.name), h('span', { className: 'qty' }, i.qty == null ? '' : `${i.qty}${i.unit ? ` ${i.unit}` : ''}`)))),
       h('div', { className: 'btns' }, r.mine && h('button', { onclick: () => { shut(); edit(r); } }, 'Edit'), r.mine && h('button', { onclick: () => { shut(); act('deleteRecipe', { id: r.key }); } }, 'Delete'), h('button', { onclick: shut }, 'Close')));
+  }
+  /** Eating somewhere else on the open day. */
+  function eatOut() {
+    if (Date.now() - ended < 400) return;
+    let slot = 'dinner', size = 900; const SIZES = { 600: 25, 900: 35, 1200: 45 };
+    const place = h('input', { placeholder: 'The place, or what you\'re having', maxLength: 80 }), kcal = h('input', { inputMode: 'numeric', placeholder: 'If you know it' });
+    const group = (label, list, get, set) => { const bs = list.map(([v, n]) => h('button', { type: 'button', ariaPressed: String(v === get()), onclick: () => { set(v); bs.forEach((b, i) => { b.ariaPressed = String(list[i][0] === v); }); } }, n)); return [h('h3', {}, label), h('div', { className: 'pick', role: 'group', ariaLabel: label }, bs)]; };
+    sheet(h('h2', {}, `Eating out on ${say(date, { weekday: 'long' })}`), h('form', { onsubmit: e => { e.preventDefault(); const k = Number(kcal.value); if (act('eatOut', { date, slot, place: place.value, macros: k > 0 ? { kcal: k } : { kcal: size, protein: SIZES[size] } })) shut(); } },
+      h('label', {}, 'Where?', place), group('Which meal?', SLOTS.map(s => [s, X.EATS[s]]), () => slot, v => { slot = v; }), group('How big?', [[600, 'Light'], [900, 'Normal'], [1200, 'Big']], () => size, v => { size = v; }), h('label', {}, 'Calories (optional)', kcal),
+      h('p', { className: 'quiet' }, 'A dinner already planned that day moves to another day.'), h('div', { className: 'btns' }, h('button', { className: 'main' }, 'Save'), h('button', { type: 'button', onclick: shut }, 'Close'))));
   }
   /** Make a meal, or change one of theirs. */
   function edit(r) {

@@ -90,6 +90,7 @@ const SHELF = [
 ];
 function guessShelf(name) {
   const n = norm(name);
+  if (/^(cooked|leftover)/.test(n)) return KEEPS;
   if (SHELF[2][0].test(n) || /^(black|ground|chili|chilli|cayenne|white|red) pepper$/.test(n) || /peanut|coconut milk/.test(n)) return null;
   return SHELF.find(([re]) => re.test(n))?.[1] ?? null;
 }
@@ -229,14 +230,22 @@ const bySlot = (a, b) => a.date.localeCompare(b.date) || SLOTS.indexOf(a.slot) -
 export const upcoming = (state, today) => state.meals.filter(m => m.status === 'planned' && m.date >= today).sort(bySlot);
 export const overdue = (state, today) => state.meals.filter(m => m.status === 'planned' && m.date < today).sort(bySlot);
 
+/** Calories and grams someone gave or guessed for a meal, or null. Missing carbs and fat share what protein leaves. */
+function guessed(x) {
+  const n = (v, max) => { const y = Math.round(Number(v)); return v != null && v !== '' && y >= 0 && y <= max ? y : null; };
+  const kcal = n(x?.kcal, 6000); if (!kcal) return null;
+  const protein = n(x.protein, 400) ?? Math.round(kcal * 0.18 / 4), left = Math.max(0, kcal - protein * 4);
+  return { kcal, protein, carbs: n(x.carbs, 900) ?? Math.round(left * 0.55 / 4), fat: n(x.fat, 400) ?? Math.round(left * 0.45 / 9) };
+}
 export function addMeals(state, meals, today = todayStr()) {
   const clean = (Array.isArray(meals) ? meals : []).map(m => {
     const name = str(m?.name, 100);
     if (!name) throw new Error('Every meal needs a name.');
     if (!isDate(m.date)) throw new Error(`"${name}" needs a date like 2026-01-31.`);
     if (m.date < today) throw new Error(`"${name}" is planned in the past (${m.date}). Today is ${today}.`);
+    const macros = guessed(m.macros);
     return {
-      id: randomUUID(), name, date: m.date, slot: SLOTS.includes(m.slot) ? m.slot : 'dinner',
+      ...(macros && { macros }), id: randomUUID(), name, date: m.date, slot: SLOTS.includes(m.slot) ? m.slot : 'dinner',
       ingredients: (m.ingredients || []).slice(0, 40).map(cleanItem), steps: str(m.steps, 3000), status: 'planned',
     };
   });
@@ -312,7 +321,7 @@ export function mealWarnings(state, meal) {
 export function markDone(state, id, today = todayStr()) {
   const meal = findMeal(state, id);
   if (meal.status === 'done') return `${meal.name} was already marked as made.`;
-  const check = [];
+  const check = [], before = structuredClone(state.pantry), listed = new Set(state.extras.map(e => e.name));
   for (const ing of meal.ingredients) {
     const r = consume(state.pantry, ing, null);
     if (r.check) check.push(ing.name);
@@ -320,11 +329,45 @@ export function markDone(state, id, today = todayStr()) {
       if (p.staple && !state.pantry.some(q => norm(q.name) === norm(p.name)))
         addExtras(state, [{ name: p.name }], 'You ran out');
   }
+  // Remember what came out, so a tick by mistake can be taken back.
+  const took = before.flatMap(p => { const now = state.pantry.find(x => x.id === p.id), used = p.qty == null ? 0 : round(p.qty - (now?.qty ?? 0)); return used > 0 ? [{ ...p, qty: used }] : []; });
+  const ran = state.extras.map(e => e.name).filter(n => !listed.has(n));
+  if (took.length) meal.took = took; if (ran.length) meal.ran = ran;
   meal.status = 'done';
-  if (meal.date > today) meal.date = today;
+  if (meal.date > today) { meal.was = meal.date; meal.date = today; }
+  if (meal.out) return `${meal.name} is ticked off.`;
   if (meal.of) return 'Leftovers eaten. Nice and easy.';
   return `${meal.name} is done, and its ingredients came out of the pantry.` +
     (check.length ? ` I couldn't tell how much was used of: ${check.join(', ')}. Check those in the pantry.` : '');
+}
+
+/** A meal was ticked off by mistake: its food goes back in the pantry. */
+export function unmarkDone(state, id) {
+  const meal = findMeal(state, id);
+  if (meal.status !== 'done') return `${meal.name} wasn't ticked off.`;
+  const took = Array.isArray(meal.took) ? meal.took : [];
+  for (const t of took) { const p = state.pantry.find(x => x.id === t.id); if (p) p.qty = p.qty == null ? null : round(p.qty + t.qty); else state.pantry.push({ ...t }); }
+  state.extras = state.extras.filter(e => !((meal.ran || []).includes(e.name) && e.why === 'You ran out'));
+  meal.status = 'planned'; if (meal.was) meal.date = meal.was;
+  delete meal.took; delete meal.ran; delete meal.was;
+  return `${meal.name} is unchecked${took.length ? ', and its food is back in the pantry' : ''}.`;
+}
+
+/** Eating somewhere else. A dinner that was planned there finds a new day, so its food isn't wasted. */
+export function eatOut(state, { date, slot, place, macros }, today = todayStr()) {
+  const at = SLOTS.includes(slot) ? slot : 'dinner', name = str(place, 80) || 'Eating out';
+  if (state.meals.some(m => m.status === 'done' && m.date === date && m.slot === at)) throw new Error('A meal there is already ticked off. Uncheck it first if that was a mistake.');
+  const old = state.meals.find(m => m.status === 'planned' && m.date === date && m.slot === at);
+  let moved = '';
+  if (old && !old.out && at === 'dinner' && isDate(date) && date >= today) moved = ` ${later(state, old, [date], today)}`;
+  const [meal] = addMeals(state, [{ name, date, slot: at, ingredients: [], macros: macros?.kcal ? macros : { kcal: 900, protein: 35 } }], today);
+  meal.out = true;
+  return `${name} is on ${weekday(date)}.${moved}`;
+}
+/** Food went into the freezer: it keeps about 3 months. */
+export function freeze(state, id, today = todayStr()) {
+  const p = state.pantry.find(x => x.id === id); if (!p) throw new Error('That item is not there any more.');
+  p.frozen = true; p.expires = addDays(today, 90); p.about = true; return `${p.name} is in the freezer. Move it to the fridge the day before you cook it.`;
 }
 
 /** The day the first of this meal's pantry ingredients goes off. */
@@ -387,6 +430,27 @@ export function skipMeal(state, id, today = todayStr()) {
   else if (others.length) text += ` To make room: ${others.map(m => `${m.name} moved to ${weekday(m.to)}`).join(', ')}.`;
   if (spoil.length) text += ` This may go off first: ${[...new Set(spoil)].join('; ')}. Freeze it or use it sooner.`;
   return { text, moves };
+}
+
+/** Give a dinner the next free day, its leftovers right after it. Nothing else moves. `not` are days it can't have. */
+function later(state, meal, not, today) {
+  const left = leftoversOf(state, meal).sort(bySlot), mine = [meal, ...left], cook = cookOf(state, meal);
+  const open = d => !not.includes(d) && !state.meals.some(m => m.slot === meal.slot && m.date === d && !mine.includes(m));
+  const next = (from, ok) => { let d = from; for (let n = 0; n < 200 && !ok(d); n++) d = addDays(d, 1); return d; };
+  const busy = d => !meal.of && state.profile.busyDays.includes(weekday(d));
+  meal.date = next(addDays(meal.date < today ? today : meal.date, 1), d => open(d) && !busy(d));
+  let at = meal.date; for (const l of left) at = l.date = next(addDays(at, 1), open);
+  const old = meal.of ? [] : meal.ingredients.flatMap(i => state.pantry.filter(p => norm(p.name) === norm(i.name) && !p.frozen && p.expires && p.expires < meal.date).map(p => p.name));
+  const cold = cook?.status === 'done' && freezeIt(state, meal) ? ' Freeze it, it won\'t keep that long in the fridge.' : '';
+  return `${meal.name} moved to ${weekday(meal.date)}, ${new Date(`${meal.date}T12:00`).toLocaleDateString("en-US", { month: "long", day: "numeric" })}${left.length ? ', leftovers after it' : ''}.${old.length ? ` This won't keep until then, so freeze it if you can or buy it again: ${[...new Set(old)].join(', ')}.` : ''}${cold}`;
+}
+/** Clear dinners off some days without losing them: each finds a later day. */
+export function makeRoom(state, dates, today = todayStr()) {
+  const names = [];
+  for (const d of [...new Set(dates)].filter(isDate).sort()) for (const m of state.meals.filter(m => m.status === 'planned' && m.slot === 'dinner' && m.date === d && d >= today)) {
+    if (!m.out) names.push(later(state, m, dates, today));
+  }
+  return names;
 }
 
 export function moveMeal(state, id, date, today = todayStr(), slot) {
@@ -527,6 +591,7 @@ export function planWeek(state, { plan, startOver = false, today = todayStr(), r
 
 /** Put a different dinner that fits the diet on the same day. */
 export function swapMeal(state, id, { today = todayStr(), rand = Math.random } = {}) {
+  const own = findMeal(state, id); delete own.macros; delete own.out;
   const meal = findMeal(state, id), left = leftoversOf(state, meal), all = (meal.slot === 'dinner' ? fitting(state) : fittingSmall(state, meal.slot)).filter(r => r.name !== meal.name);
   // A bigger cook swaps for another bigger cook, so its leftovers day stays covered.
   const same = all.filter(r => planOf(state.profile) !== 'mix' || r.batch === left.length > 0), recipes = same.length ? same : all;
@@ -579,7 +644,10 @@ function swapSmall(state, meal, rand) {
 }
 /** Rough macros of one plate, or null when something in it isn't known. Leftovers count as what they are left over from. */
 export function macrosOf(state, meal) {
-  const m = cookOf(state, meal) || meal, r = meal.of && m === meal && ALL.find(x => meal.name.endsWith(x.name));
+  if (meal.macros) return meal.macros;
+  const m = cookOf(state, meal) || meal;
+  if (m.macros) return m.macros;
+  const r = meal.of && m === meal && ALL.find(x => meal.name.endsWith(x.name));
   return r ? plateOf(scaled(r, 2 * (state.profile.portion || 1)), 2, { norm, unitInfo }) : plateOf(m.ingredients, state.profile.people * (m.nights || 1), { norm, unitInfo });
 }
 

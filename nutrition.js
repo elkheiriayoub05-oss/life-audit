@@ -2,6 +2,7 @@
 // "each" is the weight in grams of one of the units recipes use.
 const T = {
   'chicken': [21, 0, 4], 'ground beef': [18, 0, 17], 'beef strip': [21, 0, 7], 'ground turkey': [19, 0, 8], 'salmon': [20, 0, 13], 'white fish': [18, 0, 1], 'shrimp': [20, 0, 1], 'tofu': [13, 3, 8],
+  'cooked chicken': [30, 0, 4], 'chicken nugget': [17, 15, 10], 'cooked chicken nugget': [17, 15, 10], 'cooked rice': [2.7, 28, 0.3], 'cooked pasta': [5, 30, 1], 'cooked ground beef': [25, 0, 17],
   'canned tuna': [25, 0, 8, { can: 100 }], 'canned sardine': [24, 0, 12, { can: 85 }], 'egg': [12.5, 1, 9.5, { '': 50 }],
   'canned bean': [7, 20, 0.5, { can: 250 }], 'white bean': [7, 20, 0.5, { can: 250 }], 'chickpea': [7, 20, 2.5, { can: 250 }], 'canned lentil': [8, 18, 0.5, { can: 250 }], 'lentil': [24, 60, 1],
   'rice': [7, 79, 0.7], 'pasta': [13, 73, 1.5], 'couscous': [13, 77, 0.6], 'oat': [13, 66, 7], 'bread': [9, 48, 3.5, { slice: 38 }], 'pita': [9, 55, 1.5, { '': 60 }], 'tortilla': [8, 50, 8, { '': 45 }],

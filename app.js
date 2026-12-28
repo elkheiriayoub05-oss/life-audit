@@ -57,10 +57,12 @@ const OPS = {
     if (!name) throw new Error('It needs a name.');
     if (qty !== null && !(qty > 0 && qty < 1e6)) throw new Error('The amount should be a number above zero.');
     const expires = L.isDate(a.expires) ? a.expires : null;
+    if (p.frozen && !a.expires) delete p.frozen;
     Object.assign(p, { name, qty, unit: a.unit.trim().slice(0, 20), staple: a.staple, about: !!p.about && expires === p.expires, expires });
     return 'Saved.';
   },
-  deletePantry: a => { state.pantry = state.pantry.filter(p => p.id !== a.id); return 'Removed.'; },
+  deletePantry: a => { const p = state.pantry.find(x => x.id === a.id); state.pantry = state.pantry.filter(x => x !== p); return `${p?.name || 'It'} is gone from your kitchen.`; },
+  usedUp: a => { const p = state.pantry.find(x => x.id === a.id); if (!p) return; state.pantry = state.pantry.filter(x => x !== p); L.addExtras(state, [{ name: p.name }]); return `${p.name} is on your shopping list.`; },
   tapFood: a => { if (a.on) L.addPantry(state, [{ name: a.name }]); else L.removePantry(state, [a.name]); },
   addList: a => { const i = swapMilk(L.parseItem(a.text)); L.addExtras(state, [i]); },
   removeList: a => { L.removeExtras(state, [a.name]); return 'Removed.'; },
@@ -91,7 +93,7 @@ const OPS = {
   removeBlock: a => { X.removeBlock(state, a.id); return 'Deleted.'; },
   skipBlock: a => { X.setOff(state, a.date, a.id, true); return 'Skipped for that day.'; },
   blockDone: a => { X.setDone(state, a.date, a.id, a.on); },
-  slept: a => { X.setSlept(state, a.date, a.hours); return 'Saved.'; },
+  slept: a => { X.setSlept(state, a.date, a.hours); return a.hours === null ? 'Cleared.' : 'Saved.'; },
   ateAll: a => {
     const old = state.meals.filter(m => m.status === 'planned' && m.date < S.today && m.slot !== 'dinner');
     for (const m of old) if (a.yes) L.markDone(state, m.id); else L.dropMeal(state, m.id);
@@ -104,6 +106,9 @@ const OPS = {
   mealSwap: a => L.swapMeal(state, a.id),
   needMore: a => { L.addExtras(state, [a.item]); return `${a.item.name} is on the list.`; },
   mealDone: a => L.markDone(state, a.id),
+  mealUndo: a => L.unmarkDone(state, a.id),
+  eatOut: a => L.eatOut(state, a),
+  freeze: a => L.freeze(state, a.id),
   mealSkip: a => L.skipMeal(state, a.id).text,
   mealMove: a => {
     const m = L.findMeal(state, a.id), moved = a.date !== m.date ? L.moveMeal(state, a.id, a.date) : 'Saved.';
@@ -159,10 +164,10 @@ function dietSheet() {
 
 const DRAW = {
   chat() {
-    const out = [h('div', { className: 'msg' }, 'Hi! Tell me what you bought, what you feel like eating, or what changed in your week, and I\'ll update your calendar, meals and list.')];
+    const out = [h('div', { className: 'msg' }, 'Hi! Just talk to me like you would to a friend. Tell me what you ate, cooked, bought or ran out of, or what changed in your week, and I\'ll update the app.')];
     for (const m of S.chat) out.push(h('div', { className: `msg ${m.role === 'user' ? 'user' : ''}` }, m.text));
     if (!S.chat.length && !sending && sample) out.push(h('div', { className: 'chips' },
-      ['I just bought ', 'I ran out of ', 'What can I make tonight?'].map(t => h('button', { onclick: () => { if (t.endsWith('?')) return send(t); $('chattext').value = t; $('chattext').focus(); } }, t.trim() + (t.endsWith(' ') ? '…' : '')))));
+      ['I just bought ', 'I ran out of ', 'I\'m eating out tonight at ', 'What can I make tonight?'].map(t => h('button', { onclick: () => { if (t.endsWith('?')) return send(t); $('chattext').value = t; $('chattext').focus(); } }, t.trim() + (t.endsWith(' ') ? '…' : '')))));
     if (sending) out.push(h('div', { className: 'msg user' }, sending), h('div', { className: `msg ${writing ? '' : 'quiet busy'}` }, writing || doing || 'Thinking'), h('button', { className: 'stop', onclick: () => ctl?.abort() }, 'Stop'));
     if (chatError) out.push(h('div', { className: 'msg err' }, chatError));
     if (!sample && local) out.push(h('div', { className: 'start' }, h('h3', {}, 'Add the AI, if you want it'), h('p', {}, 'Everything else in the app works without it and is free. The chat needs your own AI key, which you pay for as you use it.'), h('button', { className: 'main', onclick: keySheet }, 'Add my AI key')));
@@ -200,12 +205,13 @@ const DRAW = {
     const out = [];
     if (!S.pantry.length) out.push(h('p', { className: 'quiet' }, 'Nothing here yet. Type something above, tap foods below, or tell the chat what you have.'));
     const row = p => {
-      const gone = p.expires && p.expires < S.today, soon = p.expires && p.expires <= plus(S.today, 2);
-      const when = p.expires && (gone ? `Past its date (${near(p.expires)})` : `Use by ${p.about ? 'about ' : ''}${near(p.expires)}`);
-      return h('li', { className: 'row pan' }, h('div', { className: 'name' }, p.name, (when || p.staple) && h('small', { className: soon ? 'warn' : '' }, [when, p.staple && 'Always keep some'].filter(Boolean).join('. '))),
-        h('span', { className: 'qty' }, qty(p)), h('button', { className: 'small', onclick: () => editPantry(p) }, 'Edit'));
+      const gone = p.expires && p.expires < S.today, soon = !p.frozen && p.expires && p.expires <= plus(S.today, 2);
+      const when = p.frozen ? 'In the freezer' : p.expires && (gone ? `Past its date (${near(p.expires)})` : `Use by ${p.about ? 'about ' : ''}${near(p.expires)}`);
+      return h('li', { className: 'row pan' }, h('button', { className: 'name plain', onclick: () => editPantry(p) }, p.name, (when || p.staple) && h('small', { className: soon ? 'warn' : '' }, [when, p.staple && 'Always keep some'].filter(Boolean).join('. '))),
+        h('button', { className: 'small', ariaLabel: `Change ${p.name}`, onclick: () => editPantry(p) }, qty(p) || 'Edit'), h('button', { className: 'small', ariaLabel: `${p.name} is gone`, onclick: () => goneSheet(p) }, 'Gone'));
     };
-    const first = S.pantry.filter(p => p.expires && p.expires <= plus(S.today, 7)), rest = S.pantry.filter(p => !first.includes(p)).sort((a, b) => a.name.localeCompare(b.name));
+    if (S.pantry.length) out.push(h('p', { className: 'quiet' }, 'Tap a food to change it. Tap Gone when it\'s finished.'));
+    const first = S.pantry.filter(p => !p.frozen && p.expires && p.expires <= plus(S.today, 7)), rest = S.pantry.filter(p => !first.includes(p)).sort((a, b) => a.name.localeCompare(b.name));
     if (first.length) out.push(h('h2', {}, 'Use these first'), h('ul', {}, first.map(row)));
     if (rest.length) out.push(h('h2', {}, first.length ? 'Everything else' : 'At home'), h('ul', {}, rest.map(row)));
     const places = Object.groupBy(S.pantry.map(p => ({ name: p.name, ...storeTip(p.name) })).filter(p => p.place), p => p.place);
@@ -316,7 +322,9 @@ function openMeal(m, it) {
   const cost = L.servingCost(state, m), done = m.status === 'done', ahead = m.date > S.today, facts = L.macrosOf(state, m);
   sheet(h('h2', {}, m.name), h('p', { className: 'quiet' }, `${X.EATS[m.slot]}, ${day(m.date)}`),
     facts && h('dl', { className: 'macros' }, [['Calories', facts.kcal], ['Protein', `${facts.protein} g`], ['Carbs', `${facts.carbs} g`], ['Fat', `${facts.fat} g`]].map(([k, v]) => h('div', {}, h('dd', {}, String(v)), h('dt', {}, k)))),
-    !done && h('div', { className: 'btns' }, !ahead && h('button', { className: 'main', onclick: go('mealDone', { id: m.id }) }, m.of || m.slot !== 'dinner' ? 'Ate it' : 'Made it'), h('button', { onclick: go('mealSwap', { id: m.id }) }, 'Swap'), m.slot === 'dinner' && h('button', { onclick: go('mealSkip', { id: m.id }) }, 'Not that day'), h('button', { onclick: go('mealDrop', { id: m.id }) }, 'Take off')),
+    !done && h('div', { className: 'btns' }, !ahead && h('button', { className: 'main', onclick: go('mealDone', { id: m.id }) }, m.of || m.out || m.slot !== 'dinner' ? 'Ate it' : 'Made it'), h('button', { onclick: go('mealSwap', { id: m.id }) }, 'Swap'), m.slot === 'dinner' && h('button', { onclick: go('mealSkip', { id: m.id }) }, 'Not that day'), h('button', { onclick: go('mealDrop', { id: m.id }) }, 'Take off')),
+    done && h('div', { className: 'btns' }, h('button', { className: 'main', onclick: go('mealUndo', { id: m.id }) }, 'Uncheck, I didn\'t have this')),
+    m.macros && h('p', { className: 'quiet' }, 'These numbers are a rough guess.'),
     m.steps && h('p', { className: 'steps' }, m.steps.replace(/, roughly \d+ g protein each/, '')),
     (m.nights || m.of) && h('button', { className: 'wide', onclick: () => { shut(); life.guide(true); } }, 'Show me how to store it'),
     m.ingredients.length > 0 && [h('h3', { className: 'gap' }, m.nights ? `What goes in, for all ${m.nights} meals` : 'What goes in'), h('ul', {}, m.ingredients.map(i => h('li', { className: 'row pan' }, h('span', {}, i.name), h('span', { className: 'qty' }, qty(i)))))],
@@ -324,9 +332,10 @@ function openMeal(m, it) {
     done ? h('div', { className: 'btns' }, h('button', { onclick: shut }, 'Close')) : form('mealMove', { id: m.id }, h('div', { className: 'two' }, field('Day', { type: 'date', name: 'date', value: m.date, required: true }), field('Time', { type: 'time', name: 'time', value: X.eatTime(state, m), required: true })), h('label', {}, 'Use this time', h('select', { name: 'every' }, h('option', { value: 'once' }, 'Only this once'), h('option', { value: 'week' }, `Every ${day(m.date)}`))), buttons('Save day and time')));
 }
 const editPantry = p => sheet(h('h2', {}, 'Edit'), form('editPantry', { id: p.id },
-  field('Name', { name: 'name', value: p.name, required: true }), h('div', { className: 'two' }, field('Amount', { name: 'qty', value: p.qty ?? '', inputMode: 'decimal' }), field('Unit', { name: 'unit', value: p.unit })),
+  field('Name', { name: 'name', value: p.name, required: true }), h('div', { className: 'two' }, field('Amount', { name: 'qty', value: p.qty ?? '', inputMode: 'decimal' }), h('label', {}, 'Unit', h('select', { name: 'unit' }, [...new Set(['', 'g', 'kg', 'can', 'pack', 'ml', 'l', 'clove', 'slice', 'bottle', p.unit])].map(u => h('option', { value: u, selected: u === p.unit }, u || 'pieces'))))),
   field('Use by', { type: 'date', name: 'expires', value: p.expires || '' }), h('label', { className: 'check' }, h('input', { type: 'checkbox', name: 'staple', checked: p.staple }), 'Always keep some at home'),
-  buttons('Save', h('button', { type: 'button', onclick: go('deletePantry', { id: p.id }) }, 'All gone'))));
+  buttons('Save', !p.frozen && h('button', { type: 'button', onclick: go('freeze', { id: p.id }) }, 'I froze it'), h('button', { type: 'button', onclick: go('deletePantry', { id: p.id }) }, 'Remove'))));
+const goneSheet = p => sheet(h('h2', {}, `${p.name}: all gone?`), h('div', { className: 'btns' }, h('button', { className: 'main', onclick: go('deletePantry', { id: p.id }) }, 'Yes, remove it'), h('button', { onclick: go('usedUp', { id: p.id }) }, 'Remove and buy more'), h('button', { onclick: shut }, 'Cancel')));
 const editProfile = () => { const p = S.profile; sheet(h('h2', {}, 'About you'), form('profile', {},
   h('label', {}, 'Diet', h('select', { name: 'plan' }, Object.entries(PLANS).map(([k, x]) => h('option', { value: k, selected: k === L.planOf(p) }, x.name)))), field('More about it (only the chat uses this)', { name: 'diet', value: p.diet }), field('Never eat, or allergic to (commas between)', { name: 'avoid', value: p.avoid.join(', ') }), field('Cooking for how many', { name: 'people', type: 'number', min: 1, max: 20, value: p.people }),
   field('Food budget', { name: 'budget', value: p.budget, placeholder: '$90 a week' }), field('Stores (commas between)', { name: 'stores', value: p.stores.join(', ') }), field('Days too busy to cook (commas between)', { name: 'busyDays', value: p.busyDays.join(', '), placeholder: 'Tuesday, Friday' }), field('Anything else', { name: 'notes', rows: 2, value: p.notes }), buttons('Save'))); };

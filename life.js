@@ -45,7 +45,7 @@ function logFor(state, date) { let l = state.logs.find(x => x.id === date); if (
 const put = (list, id, on) => on ? [...new Set([...list, id])] : list.filter(x => x !== id);
 export function setDone(state, date, id, on) { const l = logFor(state, date); l.done = put(l.done, id, on); }
 export function setOff(state, date, id, on) { const l = logFor(state, date); l.off = put(l.off, id, on); if (on) l.done = put(l.done, id, false); }
-export function setSlept(state, date, hours) { const n = Number(hours); if (!(n >= 0 && n <= 24)) throw new Error('Hours should be between 0 and 24.'); logFor(state, date).slept = Math.round(n * 4) / 4; }
+export function setSlept(state, date, hours) { if (hours === null) { logFor(state, date).slept = null; return; } const n = Number(hours); if (!(n >= 0 && n <= 24)) throw new Error('Hours should be between 0 and 24.'); logFor(state, date).slept = Math.round(n * 4) / 4; }
 
 // ---------- one day ----------
 const onDate = (state, date) => { const off = logOf(state, date).off; return state.blocks.filter(b => (b.date ? b.date === date : b.days.includes(weekday(date))) && !off.includes(b.id)); };

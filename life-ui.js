@@ -56,7 +56,7 @@ export function lifeScreens(c) {
   function sleepSheet(date, now) {
     const input = h('input', { name: 'hours', type: 'number', min: 0, max: 24, step: 0.25, inputMode: 'decimal', value: now, required: true });
     sheet(h('h2', {}, 'How long did you sleep?'), h('form', { onsubmit: e => { e.preventDefault(); if (act('slept', { date, hours: input.value })) shut(); } }, h('label', {}, 'Hours, naps too', input),
-      h('div', { className: 'pick gap' }, [5, 6, 7, 8, 9].map(n => h('button', { type: 'button', ariaPressed: 'false', onclick: () => { input.value = n; } }, `${n} h`))), foot('Save')));
+      h('div', { className: 'pick gap' }, [5, 6, 7, 8, 9].map(n => h('button', { type: 'button', ariaPressed: 'false', onclick: () => { input.value = n; } }, `${n} h`))), foot('Save', c.state().logs.some(l => l.id === date && l.slept != null) && h('button', { type: 'button', onclick: () => { shut(); act('slept', { date, hours: null }); } }, 'Clear it'))));
   }
   const guide = (only) => sheet(h('h2', {}, 'How to store food'), GUIDES.filter(g => !only || g[0] !== GUIDES[0][0]).flatMap(([title, steps], i, all) => [h('h3', { className: 'gap' }, title), h(i === all.length - 1 ? 'ul' : 'ol', { className: 'guide' }, steps.map(s => h('li', {}, s)))]), h('div', { className: 'btns' }, h('button', { className: 'main', onclick: shut }, 'Got it')));
 
@@ -85,7 +85,7 @@ export function lifeScreens(c) {
     if (it.type === 'wake') return line('sleep', 'Wake up', it.slept != null ? `You slept ${hrs(it.slept)}, planned ${hrs(it.hours + it.nap)}` : date <= today ? 'Tap to say how long you slept' : `After ${hrs(it.hours)} of sleep${it.nap ? `, plus ${hrs(it.nap)} at work` : ''}`, () => date <= today ? sleepSheet(date, it.slept ?? it.hours + it.nap) : setup());
     if (it.type === 'block') { const b = it.block; return line(COLOR[b.kind], b.title || (X.isNap(b) ? 'Nap' : b.kind === 'sleep' ? 'Go to bed' : X.KINDS[b.kind]), b.kind === 'sleep' ? `${hrs(X.lasts(b) / 60)}, until ${time(X.mins(b.to))}` : `Until ${time(X.mins(b.to))}`, () => blockSheet(b, date), date <= today && ['train', 'stretch', 'other'].includes(b.kind) && tick(it.done, `${b.title || X.KINDS[b.kind]} done`, () => act('blockDone', { date, id: b.id, on: !it.done }))); }
     const m = it.meal, done = m.status === 'done', warn = L.mealWarnings(s0, m);
-    return line(`food${done ? ' done' : ''}`, m.name, [it.macros ? `${num(it.macros.kcal)} calories, ${it.macros.protein} g protein` : 'No macros for this one', m.nights ? `Cook today. Makes ${m.nights} meals` : m.of ? (L.freezeIt(s0, m) ? 'Already cooked. Freeze it until then' : m.twist ? `Already cooked. ${m.twist}` : 'Already cooked, just heat it') : ''], () => c.openMeal(m, it), date <= today && (done ? tick(true, `${m.name} eaten`, () => {}) : tick(false, `I ate ${m.name}`, () => act('mealDone', { id: m.id }))),
+    return line(`food${done ? ' done' : ''}`, m.name, [it.macros ? `${num(it.macros.kcal)} calories, ${it.macros.protein} g protein` : 'No macros for this one', m.out ? 'Eating out, rough guess' : m.nights ? `Cook today. Makes ${m.nights} meals` : m.of ? (L.freezeIt(s0, m) ? 'Already cooked. Freeze it until then' : m.twist ? `Already cooked. ${m.twist}` : 'Already cooked, just heat it') : ''], () => c.openMeal(m, it), date <= today && (done ? tick(true, `${m.name} eaten`, () => act('mealUndo', { id: m.id })) : tick(false, `I ate ${m.name}`, () => act('mealDone', { id: m.id }))),
       warn.length > 0 && h('p', { className: 'warn' }, `May contain ${warn.join(', ')}, which you avoid`));
   }
   let s0;
@@ -95,7 +95,7 @@ export function lifeScreens(c) {
     for (const it of items) {
       if (it.type === 'wake') at.push([it.slept != null, it.slept != null ? `Slept ${hrs(it.slept)}` : 'Slept', '', () => sleepSheet(now, it.slept ?? it.hours + it.nap)]);
       else if (it.type === 'block' && ['train', 'stretch', 'other'].includes(it.block.kind)) at.push([it.done, it.block.title || X.KINDS[it.block.kind], time(it.at), () => act('blockDone', { date: now, id: it.block.id, on: !it.done }, true)]);
-      else if (it.type === 'meal') at.push([it.meal.status === 'done', X.EATS[it.meal.slot], it.meal.name, () => it.meal.status === 'done' ? c.openMeal(it.meal) : act('mealDone', { id: it.meal.id })]);
+      else if (it.type === 'meal') at.push([it.meal.status === 'done', X.EATS[it.meal.slot], it.meal.name, () => act(it.meal.status === 'done' ? 'mealUndo' : 'mealDone', { id: it.meal.id })]);
     }
     if (!at.length) return null;
     const n = at.filter(x => x[0]).length;

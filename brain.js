@@ -10,11 +10,15 @@ How to work:
 - When they say what they have at home, save it with update_pantry. Use mode "set" when they state how much they have now, "add" when they got more. Leave out amounts they did not give. For fresh food, give a cautious expires_in_days guess; leave it out for things that keep.
 - The shopping list works itself out: whatever planned meals need minus what is in the pantry. Only use add_to_list for things that no planned meal needs.
 - In meal ingredients, use exactly the pantry's name for anything already there, and the same kind of unit (weight with weight, count with count). Give every ingredient an amount except salt, pepper and similar. Do not list water.
-- Plan meals that use what goes off first, and avoid days they are busy. Plan dinners only, unless they ask for more. Keep steps short: a few plain sentences.
+- Plan meals that use what goes off first, and avoid days they are busy. When they ask for a plan, plan dinners only unless they ask for more. Keep steps short: a few plain sentences.
 - "plan" is the preset diet they picked in the app; keep to it. "mix" means high protein, low cost, Mediterranean, 20 minutes or less or cooked once for three nights, and no fish except canned tuna and sardines. They meal prep: about two cooking days a week, never on busy days, each covering the next two dinners, and only now and then a quick cook.
 - If they avoid dairy or lactose, use almond milk (plain or the protein one) wherever a recipe has milk.
 - A meal called "Leftovers: ..." is already cooked; it comes after the meal it is from.
 - Anything under "avoid" may be an allergy. Never plan a meal containing it in any form, and check compound foods (sauces, bread, stock).
+- When they eat out or order in, use eating_out with your own rough guess of the calories and protein; it moves the dinner that was planned there. If that food has raw meat that won't keep until its new day, tell them to freeze it.
+- When they already cooked something, save it with update_pantry as "cooked ..." with its weight and expires_in_days 3, then, if they say when they want to eat it, plan it on those days with plan_meals and keep_planned true: split the weight over the meals (lunch and dinner count as two), add sides they have, and use that same pantry name. Don't take raw food out of the pantry unless they say it's used up; ask if it matters.
+- If they ticked something by mistake, use mark_meal with "not_made". "I'm out of" or "it's gone" means remove_from_pantry.
+- They talk casually and often say several things at once. Do all of them.
 - If they say a meal did not happen, use mark_meal with "skipped"; the app finds the new day. If they made it, use "made". If they no longer want it, use "remove".
 - You do not know store prices. If asked what something costs, say any figure is a guess.
 - Do not promise food is safe to eat. You are not a doctor; for medical diets, suggest they check with one.
@@ -31,7 +35,13 @@ const withProps = more => ({ ...item, properties: { ...item.properties, ...more 
 const items = i => ({ type: 'array', items: i });
 const strings = { type: 'array', items: { type: 'string' } };
 
+const MACROS = { type: 'object', properties: Object.fromEntries(['kcal', 'protein', 'carbs', 'fat'].map(k => [k, { type: 'number' }])) };
 export const TOOLS = [
+  {
+    name: 'eating_out', description: 'They eat at a restaurant, order in, or eat at someone else\'s place. A dinner planned there moves to another day.',
+    input_schema: { type: 'object', required: ['date', 'slot', 'place', 'macros'], properties: { date: { type: 'string', description: 'YYYY-MM-DD, today or later' }, slot: { type: 'string', enum: L.SLOTS }, place: { type: 'string', description: 'The place, or what they eat' }, macros: { ...MACROS, description: 'Your rough guess for the whole meal' } } },
+    run: (s, i, today) => L.eatOut(s, i, today),
+  },
   {
     name: 'update_pantry', description: 'Save food they have at home.',
     input_schema: {
@@ -64,8 +74,10 @@ export const TOOLS = [
     name: 'plan_meals', description: 'Put meals on the week plan. A meal replaces whatever was planned for the same date and slot.',
     input_schema: {
       type: 'object', required: ['meals'], properties: {
+        keep_planned: { type: 'boolean', description: 'True moves dinners already planned on those days to later days instead of replacing them. Use it when they eat something they already cooked' },
         meals: items({
           type: 'object', required: ['date', 'slot', 'name', 'ingredients', 'steps'], properties: {
+            macros: { ...MACROS, description: 'Your guess for one plate. Always give it' },
             date: { type: 'string', description: 'YYYY-MM-DD, today or later' },
             slot: { type: 'string', enum: L.SLOTS }, name: { type: 'string' },
             ingredients: items(item), steps: { type: 'string' },
@@ -74,26 +86,28 @@ export const TOOLS = [
       },
     },
     run: (s, i, today) => {
+      const moved = i.keep_planned ? L.makeRoom(s, i.meals.filter(m => m.slot === 'dinner').map(m => m.date), today) : [];
       const added = L.addMeals(s, i.meals, today);
       const bad = added.map(m => [m.name, L.mealWarnings(s, m)]).filter(([, w]) => w.length);
-      return `Planned: ${added.map(m => `${m.name} on ${L.weekday(m.date)} ${m.date}`).join('; ')}.` +
+      return `Planned: ${added.map(m => `${m.name} on ${L.weekday(m.date)} ${m.date}`).join('; ')}.` + (moved.length ? ` ${moved.join(' ')}` : '') +
         (bad.length ? ` WARNING, these seem to contain things they avoid, replace them now unless it is clearly a false match: ${bad.map(([n, w]) => `${n} (${w.join(', ')})`).join('; ')}` : '');
     },
   },
   {
     name: 'mark_meal', description: 'Record what happened to a planned meal.',
-    input_schema: { type: 'object', required: ['meal_id', 'what'], properties: { meal_id: { type: 'string' }, what: { type: 'string', enum: ['made', 'skipped', 'remove'] } } },
+    input_schema: { type: 'object', required: ['meal_id', 'what'], properties: { meal_id: { type: 'string' }, what: { type: 'string', enum: ['made', 'not_made', 'skipped', 'remove'], description: 'not_made unticks a meal ticked by mistake' } } },
     run: (s, i, today) => {
       if (i.what === 'made') return L.markDone(s, i.meal_id, today);
+      if (i.what === 'not_made') return L.unmarkDone(s, i.meal_id);
       if (i.what === 'skipped') return L.skipMeal(s, i.meal_id, today).text;
       if (i.what === 'remove') return L.dropMeal(s, i.meal_id);
-      throw new Error('what must be made, skipped or remove');
+      throw new Error('what must be made, not_made, skipped or remove');
     },
   },
   {
     name: 'move_meal', description: 'Move a planned meal to a day they chose. Swaps if that day is taken.',
-    input_schema: { type: 'object', required: ['meal_id', 'date'], properties: { meal_id: { type: 'string' }, date: { type: 'string' } } },
-    run: (s, i, today) => L.moveMeal(s, i.meal_id, i.date, today),
+    input_schema: { type: 'object', required: ['meal_id', 'date'], properties: { meal_id: { type: 'string' }, date: { type: 'string' }, slot: { type: 'string', enum: L.SLOTS } } },
+    run: (s, i, today) => L.moveMeal(s, i.meal_id, i.date, today, i.slot) || 'It is already there.',
   },
   {
     name: 'update_about_me', description: 'Save facts about the person. Only send the fields that change. avoid, stores and busyDays replace the whole list, so include what is already there.',
@@ -121,8 +135,9 @@ export function snapshot(state, today) {
   return [
     `Today is ${day(today)}. The next days: ${[1, 2, 3, 4, 5, 6, 7].map(n => day(L.addDays(today, n))).join(', ')}.`,
     `About them: ${JSON.stringify(state.profile)}`,
-    part('Pantry', state.pantry.map(p => amt(p) + (p.expires ? `, best by ${day(p.expires)}` : '') + (p.staple ? ', always keep' : ''))),
+    part('Pantry', state.pantry.map(p => amt(p) + (p.expires ? `, best by ${day(p.expires)}` : '') + (p.frozen ? ', in the freezer' : '') + (p.staple ? ', always keep' : ''))),
     part('Planned meals', L.upcoming(state, today).map(meal)),
+    part('Ticked off as eaten, today and yesterday', state.meals.filter(m => m.status === 'done' && m.date >= L.addDays(today, -1)).map(meal)),
     part('Past meals they have not answered for', L.overdue(state, today).map(meal)),
     part('Shopping list', list.map(amt)),
   ].join('\n\n');
