@@ -1,0 +1,57 @@
+// Asks Claude through the page, on your own Claude plan.
+import * as L from './logic.js';
+import { SYSTEM, TOOLS as FOOD_TOOLS, snapshot } from './brain.js';
+import * as X from './life.js';
+
+const DOING = { update_pantry: 'Updating your pantry', remove_from_pantry: 'Updating your pantry', add_to_list: 'Updating your list', remove_from_list: 'Updating your list', plan_meals: 'Putting meals on your week', mark_meal: 'Sorting out your week', move_meal: 'Moving a meal', update_about_me: 'Remembering that', add_to_calendar: 'Updating your calendar', remove_from_calendar: 'Updating your calendar', set_eating_times: 'Updating your eating times' };
+const time = { type: 'string', description: '24-hour time like 07:30' };
+const TOOLS = [...FOOD_TOOLS,
+  { name: 'add_to_calendar', description: 'Add sleep, work, training, stretching or something else to the calendar, every week on days or once on a date. Pass id to change one that exists.', input_schema: { type: 'object', required: ['kind', 'from', 'to'], properties: { id: { type: 'string' }, kind: { type: 'string', enum: Object.keys(X.KINDS) }, title: { type: 'string' }, days: { type: 'array', items: { type: 'string' }, description: 'Weekdays in English. For sleep, the evening they go to bed' }, date: { type: 'string', description: 'YYYY-MM-DD, only for a single day' }, from: time, to: time } },
+    run: (s, i) => { if (i.id && !s.blocks.some(b => b.id === i.id)) throw new Error('No calendar item has that id.'); X.saveBlock(s, i); s.routine.set = true; return 'Saved.'; } },
+  { name: 'remove_from_calendar', description: 'Delete a calendar item.', input_schema: { type: 'object', required: ['id'], properties: { id: { type: 'string' } } }, run: (s, i) => { if (!s.blocks.some(b => b.id === i.id)) throw new Error('No calendar item has that id.'); X.removeBlock(s, i.id); return 'Removed.'; } },
+  { name: 'set_eating_times', description: 'Change when they eat, or their daily goals. Send only what changes.', input_schema: { type: 'object', properties: { eat: { type: 'object', properties: Object.fromEntries(Object.keys(X.EATS).map(k => [k, time])) }, goals: { type: 'object', properties: { kcal: { type: 'number' }, protein: { type: 'number' } } } } }, run: (s, i) => { X.setRoutine(s, i); return 'Saved.'; } },
+];
+const RULES = SYSTEM + `
+
+The app is also a calendar of their life: sleep, work, training, stretching and eating times. Save those with add_to_calendar and set_eating_times. Never guess times they did not give; ask.
+
+Write nothing before or between tool calls; answer once, at the end. Do as much as you can in one round: call several tools together, and plan a whole week with a single plan_meals call.`;
+
+/** getState() gives the live data; changed() saves it after each tool. */
+export async function ask({ sample, getState, text, today, changed, doing, writing, signal }) {
+  const say = [{ role: 'user', content: RULES }];
+  let past = getState().chat.slice(-16).map(m => ({ role: m.role, content: m.text }));
+  while (past.length && past[0].role !== 'user') past = past.slice(1);
+  say.push(...past, { role: 'user', content: `<app_state>\n${snapshot(getState(), today)}\n\nCalendar items:\n${getState().blocks.map(b => JSON.stringify(b)).join('\n') || '(none)'}\nEating times and goals: ${JSON.stringify(getState().routine)}\n</app_state>\n\n${text}` });
+  const tools = TOOLS.map(t => ({
+    name: t.name, description: t.description, inputSchema: t.input_schema,
+    execute(input) {
+      if (signal.aborted) throw new Error('They stopped this.');
+      const missing = (t.input_schema.required || []).filter(k => input?.[k] === undefined);
+      if (missing.length) throw new Error(`Missing: ${missing.join(', ')}`);
+      doing(DOING[t.name]);
+      const s = getState(), before = structuredClone(s);
+      try { const out = t.run(s, input, today); changed(); return out; }
+      catch (e) { Object.assign(s, before); throw e; }
+    },
+  }));
+  const r = await sample(say, { tools, cache: false, signal, onText: ({ text: t }) => writing(t) });
+  return r.text.trim() + (r.truncated ? '\n\n(That answer got cut off. Try asking for less at once.)' : '');
+}
+
+export function explain(e) {
+  switch (e?.code) {
+    case 'cancelled': return '';
+    case 'not_granted': return "Claude isn't allowed on this page yet. Reload the page, send a message, and choose Allow when it asks.";
+    case 'sampling_disabled': case 'not_declared': case 'capability_disabled': case 'capability_removed': case 'tools_unavailable':
+      return "The chat can't run here. Try opening this page in the Claude app or at claude.ai. Everything else still works.";
+    case 'bad_key': return 'The AI key wasn\'t accepted. Go to You, tap the AI button and paste the whole key again.';
+    case 'no_credit': return 'Your AI account is out of credit. Add some at platform.claude.com under Billing.';
+    case 'offline': return 'Couldn\'t reach the AI. Check your internet and try again.';
+    case 'rate_limited': return e.reason === 'usage_limit' ? "You've reached your Claude plan's limit for now. The chat works again when it resets; everything else still works." : 'Too many messages at once. Wait a minute and try again.';
+    case 'session_expired': return 'Sign in to Claude again, then retry.';
+    case 'refused': return 'Claude declined to answer that one. Try saying it another way.';
+    case 'empty_completion': case 'prompt_too_large': return 'That was too much in one go. Try a shorter message.';
+    default: return "Claude didn't answer. Check your internet and try again.";
+  }
+}

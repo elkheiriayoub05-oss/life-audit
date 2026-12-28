@@ -1,0 +1,129 @@
+// What the AI is told and what it may change. Shared by the account version and the computer version.
+import * as L from './logic.js';
+
+export const SYSTEM = `You are the assistant inside a personal grocery app used by one person, mostly on their phone.
+You help with their pantry, shopping list, weekly meal plan, diet and food budget. You change the app by calling tools; the screens update from them.
+
+How to work:
+- Each message comes with the current state of the app. Trust it over anything said earlier in the chat.
+- When they tell you something the app should remember, save it with a tool before you answer. Never say you saved, added, planned or moved something unless the tool succeeded.
+- When they say what they have at home, save it with update_pantry. Use mode "set" when they state how much they have now, "add" when they got more. Leave out amounts they did not give. For fresh food, give a cautious expires_in_days guess; leave it out for things that keep.
+- The shopping list works itself out: whatever planned meals need minus what is in the pantry. Only use add_to_list for things that no planned meal needs.
+- In meal ingredients, use exactly the pantry's name for anything already there, and the same kind of unit (weight with weight, count with count). Give every ingredient an amount except salt, pepper and similar. Do not list water.
+- Plan meals that use what goes off first, and avoid days they are busy. Plan dinners only, unless they ask for more. Keep steps short: a few plain sentences.
+- "plan" is the preset diet they picked in the app; keep to it. "mix" means high protein, low cost, Mediterranean, 20 minutes or less or cooked once for three nights, and no fish except canned tuna and sardines. They meal prep: about two cooking days a week, never on busy days, each covering the next two dinners, and only now and then a quick cook.
+- If they avoid dairy or lactose, use almond milk (plain or the protein one) wherever a recipe has milk.
+- A meal called "Leftovers: ..." is already cooked; it comes after the meal it is from.
+- Anything under "avoid" may be an allergy. Never plan a meal containing it in any form, and check compound foods (sauces, bread, stock).
+- If they say a meal did not happen, use mark_meal with "skipped"; the app finds the new day. If they made it, use "made". If they no longer want it, use "remove".
+- You do not know store prices. If asked what something costs, say any figure is a guess.
+- Do not promise food is safe to eat. You are not a doctor; for medical diets, suggest they check with one.
+
+How to talk: short, warm, plain words. A few sentences at most, no headings, tables or markdown. Don't read back lists the screens already show. If you need to know something, ask one question. When they are new, find out about their diet and allergies, how many people they cook for, their stores and budget, and what is in the kitchen, one or two at a time.`;
+
+const item = {
+  type: 'object', required: ['name'], properties: {
+    name: { type: 'string', description: 'Plain food name, no amount or brand' },
+    qty: { type: 'number' }, unit: { type: 'string', description: 'g, kg, ml, l, lb, oz, cup, tbsp, tsp, can, pack... Empty for a plain count' },
+  },
+};
+const withProps = more => ({ ...item, properties: { ...item.properties, ...more } });
+const items = i => ({ type: 'array', items: i });
+const strings = { type: 'array', items: { type: 'string' } };
+
+export const TOOLS = [
+  {
+    name: 'update_pantry', description: 'Save food they have at home.',
+    input_schema: {
+      type: 'object', required: ['mode', 'items'], properties: {
+        mode: { type: 'string', enum: ['add', 'set'], description: 'set replaces the amount of those foods; add puts more on top' },
+        items: items(withProps({
+          expires_in_days: { type: 'number', description: 'Days from today until it is past its best. Fresh food only' },
+          staple: { type: 'boolean', description: 'True if they always want it at home; it goes on the list by itself when it runs out' },
+        })),
+      },
+    },
+    run: (s, i, today) => `Saved ${L.addPantry(s, i.items, { mode: i.mode, today })} item(s).`,
+  },
+  {
+    name: 'remove_from_pantry', description: 'Remove food that is gone, thrown out or finished.',
+    input_schema: { type: 'object', required: ['names'], properties: { names: strings } },
+    run: (s, i) => `Removed ${L.removePantry(s, i.names)} item(s).`,
+  },
+  {
+    name: 'add_to_list', description: 'Put extra things on the shopping list that no planned meal needs.',
+    input_schema: { type: 'object', required: ['items'], properties: { items: items(item) } },
+    run: (s, i) => { L.addExtras(s, i.items); return 'Added to the list.'; },
+  },
+  {
+    name: 'remove_from_list', description: 'Take extra things off the shopping list. Things a planned meal needs stay until the meal changes or the food is in the pantry.',
+    input_schema: { type: 'object', required: ['names'], properties: { names: strings } },
+    run: (s, i) => { L.removeExtras(s, i.names); return 'Removed.'; },
+  },
+  {
+    name: 'plan_meals', description: 'Put meals on the week plan. A meal replaces whatever was planned for the same date and slot.',
+    input_schema: {
+      type: 'object', required: ['meals'], properties: {
+        meals: items({
+          type: 'object', required: ['date', 'slot', 'name', 'ingredients', 'steps'], properties: {
+            date: { type: 'string', description: 'YYYY-MM-DD, today or later' },
+            slot: { type: 'string', enum: L.SLOTS }, name: { type: 'string' },
+            ingredients: items(item), steps: { type: 'string' },
+          },
+        }),
+      },
+    },
+    run: (s, i, today) => {
+      const added = L.addMeals(s, i.meals, today);
+      const bad = added.map(m => [m.name, L.mealWarnings(s, m)]).filter(([, w]) => w.length);
+      return `Planned: ${added.map(m => `${m.name} on ${L.weekday(m.date)} ${m.date}`).join('; ')}.` +
+        (bad.length ? ` WARNING, these seem to contain things they avoid, replace them now unless it is clearly a false match: ${bad.map(([n, w]) => `${n} (${w.join(', ')})`).join('; ')}` : '');
+    },
+  },
+  {
+    name: 'mark_meal', description: 'Record what happened to a planned meal.',
+    input_schema: { type: 'object', required: ['meal_id', 'what'], properties: { meal_id: { type: 'string' }, what: { type: 'string', enum: ['made', 'skipped', 'remove'] } } },
+    run: (s, i, today) => {
+      if (i.what === 'made') return L.markDone(s, i.meal_id, today);
+      if (i.what === 'skipped') return L.skipMeal(s, i.meal_id, today).text;
+      if (i.what === 'remove') return L.dropMeal(s, i.meal_id);
+      throw new Error('what must be made, skipped or remove');
+    },
+  },
+  {
+    name: 'move_meal', description: 'Move a planned meal to a day they chose. Swaps if that day is taken.',
+    input_schema: { type: 'object', required: ['meal_id', 'date'], properties: { meal_id: { type: 'string' }, date: { type: 'string' } } },
+    run: (s, i, today) => L.moveMeal(s, i.meal_id, i.date, today),
+  },
+  {
+    name: 'update_about_me', description: 'Save facts about the person. Only send the fields that change. avoid, stores and busyDays replace the whole list, so include what is already there.',
+    input_schema: {
+      type: 'object', properties: {
+        diet: { type: 'string' }, avoid: { ...strings, description: 'Allergies and foods they do not eat, one plain food each' },
+        people: { type: 'number', description: 'How many people they cook for' },
+        budget: { type: 'string', description: 'For example "$90 a week"' }, stores: strings,
+        busyDays: { ...strings, description: 'Weekdays with no time to cook, in English' },
+        units: { type: 'string', enum: ['metric', 'us'] }, notes: { type: 'string', description: 'Tastes, kitchen equipment, cooking time' },
+      },
+    },
+    run: (s, i) => { L.setProfile(s, i); return 'Saved.'; },
+  },
+];
+
+const amt = i => `${i.name}${i.qty != null ? `, ${i.qty}${i.unit ? ' ' + i.unit : ''}` : ''}`;
+
+/** Everything about the app that goes to the AI with a message. */
+export function snapshot(state, today) {
+  const { items: list } = L.shoppingList(state, today);
+  const day = d => `${L.weekday(d)} ${d}`;
+  const meal = m => `[${m.id.slice(0, 8)}] ${day(m.date)} ${m.slot}: ${m.name} (${m.ingredients.map(amt).join('; ')})`;
+  const part = (title, rows) => `${title}:\n${rows.length ? rows.join('\n') : '(none)'}`;
+  return [
+    `Today is ${day(today)}. The next days: ${[1, 2, 3, 4, 5, 6, 7].map(n => day(L.addDays(today, n))).join(', ')}.`,
+    `About them: ${JSON.stringify(state.profile)}`,
+    part('Pantry', state.pantry.map(p => amt(p) + (p.expires ? `, best by ${day(p.expires)}` : '') + (p.staple ? ', always keep' : ''))),
+    part('Planned meals', L.upcoming(state, today).map(meal)),
+    part('Past meals they have not answered for', L.overdue(state, today).map(meal)),
+    part('Shopping list', list.map(amt)),
+  ].join('\n\n');
+}

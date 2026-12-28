@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Life audit</title>
+<meta name="theme-color" content="#ffffff">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.anthropic.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<meta name="robots" content="noindex">
+<meta name="description" content="Plan your sleep, work, training and meals, and see how your week adds up.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Life audit">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header hidden>
+  <h1 id="title">Calendar</h1>
+  <button id="gear" aria-label="Settings"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></button>
+</header>
+<p id="banner" role="status" hidden></p>
+<main>
+  <section id="chat" hidden>
+    <div id="log" aria-live="polite"></div>
+    <form id="chatform"><textarea id="chattext" rows="1" placeholder="Tell me what you have" aria-label="Message"></textarea><button class="go" aria-label="Send"><svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button></form>
+  </section>
+  <section id="cal" hidden><div id="calbody"></div></section>
+  <section id="overview" hidden><div id="overbody"></div></section>
+  <section id="list" hidden>
+    <div class="seg" role="group" aria-label="Groceries"><button data-go="list">Shopping list</button><button data-go="pantry">Pantry</button></div>
+    <form class="add" id="listform"><input id="listtext" placeholder="Add something, like 2 l milk" aria-label="Add to list" autocomplete="off"><button>Add</button></form>
+    <div id="listbody"></div>
+  </section>
+  <section id="pantry" hidden>
+    <div class="seg" role="group" aria-label="Groceries"><button data-go="list">Shopping list</button><button data-go="pantry">Pantry</button></div>
+    <button class="wide" id="howto">Show me how to store food</button>
+    <form class="add" id="pantryform"><input id="pantrytext" placeholder="I have, like 500 g rice" aria-label="Add to pantry" autocomplete="off"><button>Add</button></form>
+    <div id="pantrybody"></div>
+    <details id="keep"><summary>Where to keep everything</summary><div id="keepbody"></div></details>
+    <details id="quickadd"><summary>Tap to add common foods</summary><div id="quickbody"></div></details>
+  </section>
+  <section id="settings" hidden><div id="settingsbody"></div></section>
+  <section id="welcome" hidden><div id="welcomebody"></div></section>
+  <section id="loading"><p class="quiet">Getting your calendar…</p></section>
+</main>
+<nav hidden aria-label="Sections">
+  <button data-tab="cal"><svg viewBox="0 0 24 24"><path d="M4 6h16v14H4zM4 10h16M8 3v4M16 3v4"/></svg>Calendar</button>
+  <button data-tab="overview"><svg viewBox="0 0 24 24"><path d="M5 20v-8M12 20V4M19 20v-5"/></svg>Overview</button>
+  <button data-tab="list"><svg viewBox="0 0 24 24"><path d="M4 6l1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17M12 6h8M12 12h8M12 18h8"/></svg>Groceries</button>
+  <button data-tab="chat"><svg viewBox="0 0 24 24"><path d="M4 5h16v11H10l-5 4v-4H4z"/></svg>Chat</button>
+</nav>
+<div id="toast" role="status" hidden><span></span><button>Undo</button></div>
+<dialog id="sheet"></dialog>
+<script type="module" src="local.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>
