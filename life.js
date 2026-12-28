@@ -1,5 +1,5 @@
 // The calendar: sleep, work, training, stretching and eating times, what got done, and the numbers for the graphs. No screens, no network.
-import { WEEKDAYS, addDays, isDate, macrosOf, setProfile, weekday } from './logic.js';
+import { WEEKDAYS, addDays, isDate, macrosOf, resizeMeals, setProfile, weekday } from './logic.js';
 
 export const KINDS = { sleep: 'Sleep', work: 'Work', train: 'Training', stretch: 'Stretching', other: 'Something else' };
 export const EATS = { breakfast: 'Breakfast', lunch: 'Lunch', snack: 'Snack', dinner: 'Dinner' };
@@ -23,7 +23,11 @@ export function saveBlock(state, b) {
   return clean;
 }
 export const removeBlock = (state, id) => { state.blocks = state.blocks.filter(b => b.id !== id); };
-export function setRoutine(state, { eat, goals } = {}) {
+/** When a meal is eaten: its own time, else that weekday's, else the usual one. */
+export const eatTime = (state, m) => m.time || state.routine.eatDays?.[weekday(m.date)]?.[m.slot] || state.routine.eat[m.slot];
+/** eatDays: { Friday: { lunch: '17:00' } } for weekdays that run differently. */
+export function setRoutine(state, { eat, goals, eatDays } = {}) {
+  for (const [d, times] of Object.entries(eatDays || {})) if (WEEKDAYS.includes(d)) for (const k of Object.keys(EATS)) if (isTime(times?.[k])) ((state.routine.eatDays ||= {})[d] ||= {})[k] = times[k];
   for (const k of Object.keys(EATS)) if (isTime(eat?.[k])) state.routine.eat[k] = eat[k];
   for (const [k, max] of [['kcal', 10000], ['protein', 500]]) if (goals && goals[k] !== undefined) { const n = Math.round(Number(goals[k])); state.routine.goals[k] = n > 0 && n <= max ? n : null; }
   state.routine.set = true;
@@ -60,7 +64,7 @@ export function dayItems(state, date) {
   const log = logOf(state, date), out = [], woke = wokeUp(state, date);
   if (woke) out.push({ type: 'wake', at: woke.at, hours: lasts(woke.b) / 60, slept: log.slept });
   for (const b of onDate(state, date)) out.push({ type: 'block', at: startOf(b), block: b, done: log.done.includes(b.id) });
-  for (const m of state.meals) if (m.date === date) { const t = mins(m.time || state.routine.eat[m.slot]); out.push({ type: 'meal', at: t < LATE ? t + 1440 : t, meal: m, macros: macrosOf(state, m) }); }
+  for (const m of state.meals) if (m.date === date) { const t = mins(eatTime(state, m)); out.push({ type: 'meal', at: t < LATE ? t + 1440 : t, meal: m, macros: macrosOf(state, m) }); }
   return out.sort((a, b) => a.at - b.at || (a.type === 'wake' ? -1 : 0));
 }
 /** Coloured pieces of one calendar day from 0 to 1440 minutes: { kind, from, to } */
@@ -140,7 +144,8 @@ export function autoPlan(state, a) {
   state.blocks = state.blocks.filter(b => b.date || b.kind === 'other');
   for (const b of blocks) saveBlock(state, b);
   const kg = Number(a.kg), protein = kg >= 30 && kg <= 250 ? Math.round(kg * (PROTEIN[a.goal] || 1.2) / 5) * 5 : state.routine.goals.protein;
-  setRoutine(state, { eat, goals: { protein } });
+  delete state.routine.eatDays; setRoutine(state, { eat, goals: { protein } });
+  if (a.portion) { setProfile(state, { portion: a.portion }); resizeMeals(state); }
   state.routine.about = { goal: a.goal || '', kg: kg > 0 ? kg : null, bed: a.bed, wake: a.wake, lb: !!a.lb, work, train: a.train || 0, when: a.when || 'after', stretch: !!a.stretch };
   return noRoom ? 'Your week is planned, but training didn\'t fit on some days. Add it where you like.' : 'Your week is planned.';
 }
@@ -158,5 +163,5 @@ export function readBackup(state, text) {
   Object.assign(state, next, { blocks: [], ticks: Object.fromEntries(Object.keys(b.ticks || {}).map(k => [k, true])) });
   for (const x of rows('blocks')) try { saveBlock(state, x); } catch { /* skip a broken one */ }
   if (b.profile) setProfile(state, b.profile);
-  if (b.routine) { setRoutine(state, b.routine); state.routine.set = !!b.routine.set; if (b.routine.about && typeof b.routine.about === 'object') state.routine.about = b.routine.about; }
+  if (b.routine) { delete state.routine.eatDays; setRoutine(state, b.routine); state.routine.set = !!b.routine.set; if (b.routine.about && typeof b.routine.about === 'object') state.routine.about = b.routine.about; }
 }

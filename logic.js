@@ -267,7 +267,7 @@ function takeOff(state, meal) {
   state.meals = state.meals.filter(m => m !== meal && (!left.includes(m) || meal.status === 'done'));
   if (cook?.status === 'planned' && recipe) {
     const nights = Math.max(1, (cook.nights || 1) - 1);
-    cook.ingredients = scaled(recipe, state.profile.people * nights); cook.steps = howTo(recipe, nights);
+    cook.ingredients = scaled(recipe, plates(state) * nights); cook.steps = howTo(recipe, nights);
     if (nights > 1) cook.nights = nights; else delete cook.nights;
   }
 }
@@ -415,6 +415,7 @@ export function setProfile(state, p) {
   if (now.busyDays.length === 7) now.busyDays = [];
   if (p.people != null) now.people = Math.max(1, Math.min(20, Math.round(Number(p.people)) || 1));
   if (PLANS[p.plan]) now.plan = p.plan;
+  if ([1, 1.25, 1.5].includes(Number(p.portion))) now.portion = Number(p.portion);
   if (['metric', 'us'].includes(p.units)) now.units = p.units;
 }
 
@@ -444,6 +445,12 @@ function scaled(recipe, people) {
   return [...items, ...recipe.basics.map(name => ({ name, qty: null, unit: '' }))];
 }
 
+/** Normal plates to cook for: people, times how much they eat. */
+const plates = state => state.profile.people * (state.profile.portion || 1);
+/** Work out the amounts of planned built-in meals again, after the number of people or the portion changed. */
+export function resizeMeals(state) {
+  for (const m of state.meals) if (m.status === 'planned' && !m.of) { const r = [...RECIPES, ...SMALL].find(x => x.name === m.name); if (r) m.ingredients = scaled(r, plates(state) * (m.nights || 1)); }
+}
 /** Recipes that suit the diet and contain nothing they avoid. */
 export function fitting(state, plan = planOf(state.profile)) {
   return RECIPES.filter(r => r.diets.includes(plan) && !mealWarnings(state, { name: r.name, ingredients: [...r.items.map(parseItem), ...r.basics.map(name => ({ name }))] }).length);
@@ -504,7 +511,7 @@ export function planWeek(state, { plan, startOver = false, today = todayStr(), r
     const next = prep && big < 2 ? [1, 2, 3].map(k => addDays(date, k)).filter(open).sort((a, b) => busy(b) - busy(a)).slice(0, 2).sort() : [];
     const pool = prep ? recipes.filter(r => next.length ? r.batch : !r.batch) : recipes, nights = pool.length ? 1 + next.length : 1;
     const r = choose(state, pool.length ? pool : recipes, date, used, mainOf(at(addDays(date, -1))), mainOf(at(addDays(date, 1))), rand);
-    const [meal] = addMeals(state, [asMeal(r, date, state.profile.people, nights)], today);
+    const [meal] = addMeals(state, [asMeal(r, date, plates(state), nights)], today);
     if (nights > 1) { for (const d of next) { addLeftovers(state, meal, d, today); n++; } big++; }
     count(r.name);
     n++; cooks++;
@@ -523,7 +530,7 @@ export function swapMeal(state, id, { today = todayStr(), rand = Math.random } =
   const r = choose(state, recipes, meal.date, used, null, null, rand);
   if (meal.of) { const date = meal.date, others = state.meals.filter(m => m !== meal); takeOff(state, meal); state.meals = [...others, meal]; meal.date = date; delete meal.of; delete meal.twist; }
   left.sort(bySlot).forEach((m, n) => dress(m, r.name, n));
-  Object.assign(meal, asMeal(r, meal.date, state.profile.people, meal.nights || 1), { slot: meal.slot, swapped: [...(meal.swapped || []), meal.name].slice(-12) });
+  Object.assign(meal, asMeal(r, meal.date, plates(state), meal.nights || 1), { slot: meal.slot, swapped: [...(meal.swapped || []), meal.name].slice(-12) });
   return `Swapped for ${meal.name}.`;
 }
 
@@ -550,7 +557,7 @@ export function planSmall(state, { startOver = false, today = todayStr(), rand =
     for (let i = 0; i < 7; i++) {
       const date = addDays(today, i);
       if (state.meals.some(m => m.date === date && m.slot === slot)) continue;
-      const [meal] = addMeals(state, [asSmall(picks[i % picks.length], date, state.profile.people)], today);
+      const [meal] = addMeals(state, [asSmall(picks[i % picks.length], date, plates(state))], today);
       meal.auto = true; n++;
     }
   }
@@ -559,13 +566,13 @@ export function planSmall(state, { startOver = false, today = todayStr(), rand =
 function swapSmall(state, meal, rand) {
   const old = [...(meal.swapped || []), meal.name], all = fittingSmall(state, meal.slot).filter(r => r.name !== meal.name), fresh = all.filter(r => !old.includes(r.name));
   const pool = fresh.length ? fresh : all, r = choose(state, pool, meal.date, new Map(), null, null, rand);
-  Object.assign(meal, asSmall(r, meal.date, state.profile.people), { auto: true, swapped: fresh.length ? old.slice(-12) : [meal.name] });
+  Object.assign(meal, asSmall(r, meal.date, plates(state)), { auto: true, swapped: fresh.length ? old.slice(-12) : [meal.name] });
   return `Swapped for ${meal.name}.`;
 }
 /** Rough macros of one plate, or null when something in it isn't known. Leftovers count as what they are left over from. */
 export function macrosOf(state, meal) {
   const m = cookOf(state, meal) || meal, r = meal.of && m === meal && RECIPES.find(x => meal.name.endsWith(x.name));
-  return r ? plateOf(scaled(r, 2), 2, { norm, unitInfo }) : plateOf(m.ingredients, state.profile.people * (m.nights || 1), { norm, unitInfo });
+  return r ? plateOf(scaled(r, 2 * (state.profile.portion || 1)), 2, { norm, unitInfo }) : plateOf(m.ingredients, state.profile.people * (m.nights || 1), { norm, unitInfo });
 }
 
 // ---------- what it costs (rough) ----------

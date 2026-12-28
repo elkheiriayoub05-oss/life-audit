@@ -103,7 +103,9 @@ const OPS = {
   mealSkip: a => L.skipMeal(state, a.id).text,
   mealMove: a => {
     const m = L.findMeal(state, a.id), moved = a.date !== m.date ? L.moveMeal(state, a.id, a.date) : 'Saved.';
-    if (a.time && a.time !== state.routine.eat[m.slot]) m.time = a.time; else delete m.time;
+    const was = X.eatTime(state, m); delete m.time;
+    if (a.time && a.time !== was && a.every === 'week') X.setRoutine(state, { eatDays: { [L.weekday(m.date)]: { [m.slot]: a.time } } });
+    else if (a.time && a.time !== X.eatTime(state, m)) m.time = a.time;
     return moved;
   },
   mealDrop: a => L.dropMeal(state, a.id),
@@ -252,14 +254,15 @@ const FOOD_STEPS = [
 ];
 const answers = () => {
   const old = state.routine.about, of = kind => state.blocks.find(b => b.kind === kind && !b.date), work = of('work'), sleep = of('sleep');
-  return { goal: 'fit', kg: null, bed: '23:00', wake: '07:00', train: 3, when: 'after', stretch: true, ...old, ...(sleep && { bed: sleep.from, wake: sleep.to }), work: work ? { days: work.days, from: work.from, to: work.to } : { days: [], from: '09:00', to: '17:00', ...old?.work, ...(old && !work && { days: [] }) } };
+  return { goal: 'fit', kg: null, portion: state.profile.portion || 1, bed: '23:00', wake: '07:00', train: 3, when: 'after', stretch: true, ...old, ...(sleep && { bed: sleep.from, wake: sleep.to }), work: work ? { days: work.days, from: work.from, to: work.to } : { days: [], from: '09:00', to: '17:00', ...old?.work, ...(old && !work && { days: [] }) } };
 };
 const choice = (options, now, tap) => h('div', { className: 'pick' }, options.map(([v, label]) => pick(label, v === now, () => { tap(v); welcome(); })));
 const when = (label, obj, key) => h('label', {}, label, h('input', { type: 'time', value: obj[key], id: `w-${key}`, onchange: e => { obj[key] = e.target.value; } }));
 const LIFE_STEPS = [
   () => ['What do you want most?', 'A few questions, then the app plans your week.', choice([['muscle', 'Build muscle'], ['lose', 'Lose fat'], ['fit', 'Stay fit and feel better']], ans.goal, v => { ans.goal = v; }),
     h('label', { className: 'gap' }, 'Your weight, if you want a protein goal', h('input', { id: 'w-kg', inputMode: 'decimal', value: ans.kg ? Math.round(ans.kg * (ans.lb ? 2.2046 : 1) * 10) / 10 : '', placeholder: 'Leave empty to skip', oninput: e => { ans.kg = Number(e.target.value.replace(',', '.')) / (ans.lb ? 2.2046 : 1) || null; } })),
-    h('div', { className: 'pick gap' }, [[false, 'kg'], [true, 'lb']].map(([v, n]) => pick(n, !!ans.lb === v, () => { const typed = Number($('w-kg').value.replace(',', '.')); ans.lb = v; ans.kg = typed / (v ? 2.2046 : 1) || null; welcome(); })))],
+    h('div', { className: 'pick gap' }, [[false, 'kg'], [true, 'lb']].map(([v, n]) => pick(n, !!ans.lb === v, () => { const typed = Number($('w-kg').value.replace(',', '.')); ans.lb = v; ans.kg = typed / (v ? 2.2046 : 1) || null; welcome(); }))),
+    h('h3', {}, 'How much do you eat?'), choice([[1, 'Normal'], [1.25, 'A lot'], [1.5, 'A whole lot']], ans.portion, v => { ans.portion = v; })],
   () => ['When do you sleep?', 'Pick what you want a normal night to look like.', choice([['22:30-06:30', '10:30 PM to 6:30 AM'], ['23:30-07:30', '11:30 PM to 7:30 AM'], ['01:00-09:00', '1 AM to 9 AM']], `${ans.bed}-${ans.wake}`, v => { [ans.bed, ans.wake] = v.split('-'); }),
     h('h3', {}, 'Or set your own'), h('div', { className: 'two' }, when('Go to bed', ans, 'bed'), when('Wake up', ans, 'wake'))],
   () => ['When do you work or study?', 'Tap your days. Shifts that change, or no work? Tap nothing and go on.', h('div', { className: 'pick' }, DAYS.map(d => pick(d, ans.work.days.includes(d), () => { ans.work.days = flip(ans.work.days, d); welcome(); }))),
@@ -269,7 +272,9 @@ const LIFE_STEPS = [
     h('h3', {}, 'Stretch for 10 minutes before bed?'), choice([[true, 'Yes'], [false, 'No']], ans.stretch, v => { ans.stretch = v; })],
 ];
 const steps = () => lifeOnly ? LIFE_STEPS : [...LIFE_STEPS, ...FOOD_STEPS];
-function wizard() { ans = answers(); step = 0; lifeOnly = inWelcome = true; show('cal'); }
+function wizard(sure) {
+  if (sure !== true && ['sleep', 'work'].some(k => state.blocks.filter(b => b.kind === k && !b.date).length > 1)) return sheet(h('h2', {}, 'Start your times over?'), h('p', {}, 'You have different times on different days. Planning again replaces them with one simple routine. Your meals stay.'), h('div', { className: 'btns' }, h('button', { onclick: () => { shut(); wizard(true); } }, 'Start over'), h('button', { className: 'main', onclick: shut }, 'Keep my times')));
+  ans = answers(); step = 0; lifeOnly = inWelcome = true; show('cal'); }
 function adder(placeholder, add) {
   const input = h('input', { placeholder, ariaLabel: placeholder, id: 'adder' });
   return h('form', { className: 'add', onsubmit: e => { e.preventDefault(); const v = input.value.trim(); if (v) add(v); } }, input, h('button', {}, 'Add'));
@@ -309,7 +314,7 @@ function openMeal(m, it) {
     (m.nights || m.of) && h('button', { className: 'wide', onclick: () => { shut(); life.guide(true); } }, 'Show me how to store it'),
     m.ingredients.length > 0 && [h('h3', { className: 'gap' }, m.nights ? `What goes in, for all ${m.nights} dinners` : 'What goes in'), h('ul', {}, m.ingredients.map(i => h('li', { className: 'row pan' }, h('span', {}, i.name), h('span', { className: 'qty' }, qty(i)))))],
     cost != null && h('p', { className: 'quiet' }, `About $${cost.toFixed(2)} a plate, at average Canadian prices.`),
-    done ? h('div', { className: 'btns' }, h('button', { onclick: shut }, 'Close')) : form('mealMove', { id: m.id }, h('div', { className: 'two' }, field('Day', { type: 'date', name: 'date', value: m.date, required: true }), field('Time', { type: 'time', name: 'time', value: m.time || state.routine.eat[m.slot], required: true })), buttons('Save day and time')));
+    done ? h('div', { className: 'btns' }, h('button', { onclick: shut }, 'Close')) : form('mealMove', { id: m.id }, h('div', { className: 'two' }, field('Day', { type: 'date', name: 'date', value: m.date, required: true }), field('Time', { type: 'time', name: 'time', value: X.eatTime(state, m), required: true })), h('label', {}, 'Use this time', h('select', { name: 'every' }, h('option', { value: 'once' }, 'Only this once'), h('option', { value: 'week' }, `Every ${day(m.date)}`))), buttons('Save day and time')));
 }
 const newMeal = on => sheet(h('h2', {}, 'Add a meal'), form('addMeal', {},
   field('Meal', { name: 'name', required: true }), h('div', { className: 'two' }, field('Day', { type: 'date', name: 'date', value: on, min: S.today, required: true }),
