@@ -228,7 +228,7 @@ const DRAW = {
     const first = S.pantry.filter(p => !p.frozen && p.expires && p.expires <= plus(S.today, 7)), rest = S.pantry.filter(p => !first.includes(p)).sort((a, b) => a.name.localeCompare(b.name));
     if (first.length) out.push(h('h2', {}, 'Use these first'), h('ul', {}, first.map(row)));
     if (rest.length) out.push(h('h2', {}, first.length ? 'Everything else' : 'At home'), h('ul', {}, rest.map(row)));
-    const places = Object.groupBy(S.pantry.map(p => ({ name: p.name, ...storeTip(p.name) })).filter(p => p.place), p => p.place);
+    const places = {}; for (const p of S.pantry.map(p => ({ name: p.name, ...storeTip(p.name) }))) if (p.place) (places[p.place] ||= []).push(p);
     $('keepbody').replaceChildren(...['Fridge', 'Freezer', 'Cupboard'].filter(k => places[k]).flatMap(k => [h('h3', {}, k), h('ul', {}, places[k].map(p => h('li', { className: 'keep' }, h('b', {}, p.name), h('small', {}, p.tip))))]));
     $('keep').hidden = !Object.keys(places).length;
     $('pantrybody').replaceChildren(...out);

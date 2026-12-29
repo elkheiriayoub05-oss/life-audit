@@ -1,5 +1,7 @@
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
-:root{color-scheme:light dark;--bg:light-dark(#fff,#191919);--ink:light-dark(#171717,#f2f2f0);--soft:light-dark(#5e5e5a,#ababa6);--line:light-dark(#e4e4e0,#353533);--field:light-dark(#f3f3f0,#262625);--green:var(--ink);--on:var(--bg);--sun:light-dark(#257de0,#338ced);--red:light-dark(#b3261e,#ffb0a6);--redbg:light-dark(#fdebe8,#43211d);--sleep:light-dark(#257de0,#338ced);--work:light-dark(#f47230,#e76624);--move:light-dark(#00b894,#00a888);--other:light-dark(#a3a39e,#7d7d79)}
+:root{color-scheme:light dark;--bg:#fff;--ink:#171717;--soft:#5e5e5a;--line:#e4e4e0;--field:#f3f3f0;--green:var(--ink);--on:var(--bg);--sun:#257de0;--red:#b3261e;--redbg:#fdebe8;--sleep:#257de0;--work:#f47230;--move:#00b894;--other:#a3a39e}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#191919;--ink:#f2f2f0;--soft:#ababa6;--line:#353533;--field:#262625;--sun:#338ced;--red:#ffb0a6;--redbg:#43211d;--sleep:#338ced;--work:#e76624;--move:#00a888;--other:#7d7d79}}
+:root[data-theme=dark]{--bg:#191919;--ink:#f2f2f0;--soft:#ababa6;--line:#353533;--field:#262625;--sun:#338ced;--red:#ffb0a6;--redbg:#43211d;--sleep:#338ced;--work:#e76624;--move:#00a888;--other:#7d7d79}
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
 html,body{height:100%}
@@ -90,7 +92,7 @@ i.food{background:var(--ink)}i.work{background:var(--work)}i.sleep{background:va
 .dayview{margin-top:20px;border-top:1px solid var(--line);padding-top:16px}.dayhead h2{margin:0;font-size:22px;letter-spacing:-.01em}
 .macros{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:10px 0 14px}.macros div{display:flex;flex-direction:column}.macros dd{font-size:20px;font-weight:700}.macros dt{font-size:14px}
 .agenda{margin-top:4px}.ev{display:grid;grid-template-columns:70px minmax(0,1fr) 44px;align-items:center;gap:0 10px;padding:4px 0}.ev time{font-size:14px;color:var(--soft);font-variant-numeric:tabular-nums;align-self:start;padding-top:12px}
-.what{text-align:left;background:color-mix(in srgb,var(--c) 14%,var(--bg));border-radius:12px;padding:10px 14px;font-weight:400}.what b{display:block;font-weight:600;line-height:1.3}.what small{display:block;font-size:14px;line-height:1.35;color:var(--soft);margin-top:2px}
+.what{text-align:left;background:var(--field);border-radius:12px;padding:10px 14px;font-weight:400}.what b{display:block;font-weight:600;line-height:1.3}.what small{display:block;font-size:14px;line-height:1.35;color:var(--soft);margin-top:2px}
 .ev.food .what{background:var(--field)}.ev.sleep{--c:var(--sleep)}.ev.work{--c:var(--work)}.ev.move{--c:var(--move)}.ev.other{--c:var(--other)}.ev.done b{color:var(--soft)}.ev .warn{grid-column:2/-1;font-size:14px}
 .tick{width:44px;padding:0;display:grid;place-items:center;background:none}.tick svg{width:30px;height:30px;padding:5px;border-radius:50%;border:2px solid var(--other);color:transparent;stroke-width:3.5}.tick[aria-pressed=true] svg{background:var(--ink);border-color:var(--ink);color:var(--bg)}
 .days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}.days button{padding:8px 0;font-size:14px;border-radius:12px}dialog h3{font-size:17px;margin-top:22px}dialog h2+p+form h3:first-child{margin-top:12px}
@@ -140,3 +142,5 @@ dialog h3+.pick{margin-top:8px}
 .dayopen{border:1px solid var(--line);border-radius:12px;padding:0 12px 10px}.dayopen .dayrow{background:none;padding:12px 0}.dayopen h4{margin:14px 0 6px;font-size:15px}.dayopen .pick{margin:0}
 .dayopen input[type=time]{padding:9px 6px 9px 10px;font-size:15px}.dayopen .two{gap:8px}dialog .dayopen{padding:0 8px 10px}dialog .dayopen .dayrow{padding-inline:6px}
 .prepgrid{display:grid;gap:8px;margin:12px 0}.preprow{display:grid;grid-template-columns:34px repeat(4,1fr);gap:5px;align-items:center}.preprow button{padding:4px 2px;font-size:14px;border:1.5px solid var(--line);background:none}.preprow button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+@supports (background:color-mix(in srgb,red 14%,blue)){.ev:not(.food) .what{background:color-mix(in srgb,var(--c) 14%,var(--bg))}}
+.stuck{opacity:0;animation:stuck 0s 8s forwards}@keyframes stuck{to{opacity:1}}

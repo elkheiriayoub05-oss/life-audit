@@ -108,7 +108,7 @@ export function prepSteps(state, date, from) {
   const veg = sum(list, CHOP); if (veg.length) shared.push([5, `While that's going, wash and chop everything at once: ${join(veg.map(amount))}.`]);
   take(/steam[^.]*broccoli/i, /^broccoli$/i, x => [10, `Steam the ${amount(x[0])} for 4 minutes, all together. You can do it over the rice pot.`]);
   const drop = /^(Cook the (rice|pasta)( and [^.]*broccoli[^.]*)?|Boil the eggs[^.]*|Keep them in their shells[^.]*|The nuggets are already cooked|Steam the broccoli[^.]*|Put (it|them) in the fridge[^.]*|Heat (it )?until[^.]*)\.?$/i;
-  for (const j of list) j.own = j.text.split(/(?<=\.) /).filter(t => t && !drop.test(t.trim())).join(' ');
+  for (const j of list) j.own = j.text.replace(/\. /g, '.\n').split('\n').filter(t => t && !drop.test(t.trim())).join(' ');
   const slow = j => /\b(roast|bake|simmer|oven)\b/i.test(j.own) ? 1 : 0, own = list.filter(j => j.own).sort((a, b) => slow(b) - slow(a) || b.mins - a.mins), room = Math.max(0, p.mins - 25), total = own.reduce((n, j) => n + j.mins, 0);
   let at = 15; const steps = shared.sort((a, b) => a[0] - b[0]).map(([n, text]) => ({ at: start + n, text }));
   for (const j of own) { steps.push({ at: start + Math.round(at / 5) * 5, text: `${j.name}: ${low(j.own)}` }); at += room * j.mins / total; }
