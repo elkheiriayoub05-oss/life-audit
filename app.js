@@ -306,9 +306,10 @@ function welcome() {
   ans ||= answers();
   const all = steps(), box = $('welcome'), top = box.scrollTop, last = step === all.length - 1;
   const [title, sub, ...rest] = all[step]();
-  $('welcomebody').replaceChildren(h('div', { className: 'leave' }, h('button', { className: 'small', onclick: () => finish(false) }, state.welcomed ? 'Close' : 'Skip')), h('div', { className: 'steps-bar', ariaHidden: 'true' }, all.map((_, i) => h('i', { className: i <= step ? 'on' : '' }))), h('h2', {}, title), h('p', { className: 'quiet' }, sub), ...rest.flat(Infinity).filter(Boolean),
+  $('welcomebody').replaceChildren(...[h('div', { className: 'leave' }, h('button', { className: 'small', onclick: () => finish(false) }, state.welcomed ? 'Close' : 'Skip')), h('div', { className: 'steps-bar', ariaHidden: 'true' }, all.map((_, i) => h('i', { className: i <= step ? 'on' : '' }))), h('h2', {}, title), h('p', { className: 'quiet' }, sub), ...rest.flat(Infinity).filter(Boolean),
+    local && !state.welcomed && step === 0 && fileButton('I already have a backup file', () => { inWelcome = false; ans = null; show('cal'); }),
     h('div', { className: 'next' }, step > 0 && h('button', { onclick: () => { step--; welcome(); box.scrollTop = 0; } }, 'Back'),
-      h('button', { className: 'main', onclick: () => { if (step === 1) try { X.checkDays(ans.days); } catch (e) { return toast(e.message); } if (last) return finish(true); step++; welcome(); box.scrollTop = 0; } }, last ? state.welcomed ? 'Save' : 'Plan my week' : 'Next')));
+      h('button', { className: 'main', onclick: () => { if (step === 1) try { X.checkDays(ans.days); } catch (e) { return toast(e.message); } if (last) return finish(true); step++; welcome(); box.scrollTop = 0; } }, last ? state.welcomed ? 'Save' : 'Plan my week' : 'Next'))].flat().filter(Boolean));
   box.scrollTop = top;
 }
 
@@ -363,11 +364,16 @@ function budgetSheet(total, unknown) {
     form('profile', {}, field('Or your own amount', { name: 'budget', value: S.profile.budget, placeholder: '$75 a week' }), buttons('Save')),
     h('p', { className: 'quiet' }, `The list comes to about $${total}. That's a guess from average Canadian prices with whole packs, before sales. Things like rice and oil last longer than a week. It covers every meal planned for the next week, plus what you add.${unknown.length ? ` No price for: ${unknown.join(', ')}.` : ''}`));
 }
+/** A button that brings a backup back from a file, then does after(). */
+function fileButton(label, after) {
+  const input = h('input', { type: 'file', accept: '.txt,text/plain', hidden: true, onchange: async () => { const f = input.files[0]; input.value = ''; if (f && act('restore', { text: await f.text() })) after(); } });
+  return [input, h('button', { type: 'button', className: 'wide', onclick: () => input.click() }, label)];
+}
 function backupSheet() {
   const t = h('textarea', { value: X.makeBackup(state), readOnly: true, rows: 4, ariaLabel: 'Your backup' }), said = h('p', { className: 'quiet', role: 'status' }, '');
   sheet(h('h2', {}, 'Backup'), h('p', {}, 'Copy this text and keep it somewhere safe, like your notes. Paste it here on another phone to bring everything over. It holds your times, sleep, meals and weight, so don\'t share it.'), t,
     h('button', { className: 'wide main', onclick: async () => { try { await navigator.clipboard.writeText(t.value); said.textContent = 'Copied.'; } catch { t.select(); said.textContent = 'Press and hold the text to copy it.'; } } }, 'Copy my backup'), said,
-    h('h3', {}, 'Bring a backup back'), form('restore', {}, field('Paste it here. It replaces what\'s in the app now.', { name: 'text', rows: 3, required: true }), buttons('Replace with this')));
+    h('h3', {}, 'Bring a backup back'), h('p', { className: 'quiet' }, 'This replaces what\'s in the app now.'), fileButton('Choose my backup file', shut), form('restore', {}, field('Or paste it here', { name: 'text', rows: 3, required: true }), buttons('Replace with this')));
 }
 function keySheet() {
   const input = h('input', { type: 'password', autocomplete: 'off', placeholder: 'sk-ant-…', ariaLabel: 'AI key' });
